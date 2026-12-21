@@ -171,6 +171,18 @@
   object-fit: contain;
   background: #000;
 }
+#admin-detail-video {
+  max-width: 100%;
+  max-height: 960px;
+  border-radius: var(--radius);
+  display: block;
+  margin-bottom: 0.75rem;
+  background: #000;
+}
+#admin-detail-video[hidden],
+#admin-detail-thumb[hidden] {
+  display: none;
+}
 #admin-detail-filename {
   font-size: 1.1rem;
   margin: 0 0 1rem;

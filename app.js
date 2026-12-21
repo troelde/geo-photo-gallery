@@ -43,6 +43,7 @@ let photoMarkers = new Map(); // item -> Leaflet marker, so the lightbox can jum
 let photos = [];
 let sortedPhotos = []; // chronologically flattened order, used for lightbox prev/next
 let currentPhotoIndex = -1; // index into sortedPhotos of the currently open lightbox photo
+let currentLightboxItem = null;
 let pendingAccessToken = null; // set when handleRedirectPromise() itself returns a Graph token
 let lastAccessToken = null; // cached for on-demand full-res fetches from the lightbox
 
@@ -57,6 +58,83 @@ function encodeShareUrl(url) {
   return 'u!' + b64;
 }
 
+/** Return true for MP4 files; the gallery intentionally supports MP4,
+ *  rather than every possible video container, for broad browser playback
+ *  compatibility. */
+function isMp4Item(item) {
+  return item?.file?.mimeType === 'video/mp4' ||
+    /\.mp4$/i.test(item?.name ?? '');
+}
+
+function getFilenameTakenDate(name) {
+  const match = name?.match(/(?:^|[^0-9])(\d{8})[_-](\d{6})(?=[^0-9]|$)/);
+  if (!match) return null;
+
+  const [, datePart, timePart] = match;
+  const year = Number(datePart.slice(0, 4));
+  const month = Number(datePart.slice(4, 6));
+  const day = Number(datePart.slice(6, 8));
+  const hour = Number(timePart.slice(0, 2));
+  const minute = Number(timePart.slice(2, 4));
+  const second = Number(timePart.slice(4, 6));
+  const date = new Date(Date.UTC(year, month - 1, day, hour, minute, second));
+
+  if (
+    date.getUTCFullYear() !== year ||
+    date.getUTCMonth() !== month - 1 ||
+    date.getUTCDate() !== day ||
+    date.getUTCHours() !== hour ||
+    date.getUTCMinutes() !== minute ||
+    date.getUTCSeconds() !== second
+  ) {
+    return null;
+  }
+  return date;
+}
+
+function getItemDateOverride(item, centralizedData) {
+  const key = Object.keys(centralizedData ?? {}).find(
+    (name) => name.toLowerCase() === item?.name?.toLowerCase()
+  );
+  const value = key == null ? null : centralizedData[key]?.date;
+  if (value instanceof Date && !isNaN(value)) return value;
+  if (typeof value === 'string') {
+    const match = value.trim().match(/^(\d{4}-\d{2}-\d{2})(?:[T ](\d{2}:\d{2}))?$/);
+    if (match) {
+      const [, datePart, timePart] = match;
+      const date = new Date(`${datePart}T${timePart ?? '00:00'}:00Z`);
+      if (!isNaN(date)) return date;
+    }
+  }
+  return null;
+}
+
+function getItemTakenDate(item, centralizedData) {
+  const dateOverride = getItemDateOverride(item, centralizedData);
+  if (dateOverride) return dateOverride;
+
+  const filenameDate = getFilenameTakenDate(item?.name);
+  if (isMp4Item(item) && filenameDate) return filenameDate;
+
+  const taken = item?.photo?.takenDateTime;
+  if (taken) {
+    const date = new Date(taken);
+    if (!isNaN(date)) return date;
+  }
+  if (filenameDate) return filenameDate;
+  const created = item?.createdDateTime;
+  if (created) {
+    const date = new Date(created);
+    if (!isNaN(date)) return date;
+  }
+  const modified = item?.lastModifiedDateTime;
+  if (modified) {
+    const date = new Date(modified);
+    if (!isNaN(date)) return date;
+  }
+  return null;
+}
+
 /** Resolves the OneDrive share URL to use: a `?shareUrl=` query parameter
  *  takes priority (lets you link to a different shared folder without
  *  editing config.js), falling back to CONFIG.shareUrl otherwise. */
@@ -69,14 +147,9 @@ function getShareUrl() {
 /** Fetch all children of a shared item, following nextLink pages. */
 async function fetchShareChildren(token, shareUrl) {
   const shareId = encodeShareUrl(shareUrl);
-  const select = [
-    'id', 'name', 'description', 'file', 'folder', 'photo', 'location',
-    'image', 'parentReference', '@microsoft.graph.downloadUrl',
-  ].join(',');
-
   const firstPage =
     `${GRAPH_API}/shares/${shareId}/driveItem/children` +
-    `?$select=${select}&$expand=thumbnails($select=medium,large)&$top=200`;
+    `?$expand=thumbnails&$top=200`;
 
   const headers = token ? { Authorization: `Bearer ${token}` } : {};
   const items = [];
@@ -471,20 +544,19 @@ function formatDateGroup(date) {
  *  "Unknown date" when no photo.takenDateTime is available), sorted
  *  chronologically (oldest day first). Within each day, photos are
  *  sorted by their exact taken time, oldest first. */
-function groupItemsByDate(items) {
+function groupItemsByDate(items, centralizedData) {
   const groups = new Map(); // key: 'YYYY-MM-DD' or 'unknown' -> { label, date, items }
 
   items.forEach((item) => {
-    const taken = item.photo?.takenDateTime;
+    const taken = getItemTakenDate(item, centralizedData);
     let key = 'unknown';
     let date = null;
     let label = 'Unknown date';
 
-    if (taken) {
-      const d = new Date(taken);
-      key = d.toISOString().slice(0, 10);
-      date = d;
-      label = formatDateGroup(d);
+    if (taken && !isNaN(taken)) {
+      key = taken.toISOString().slice(0, 10);
+      date = taken;
+      label = formatDateGroup(taken);
     }
 
     if (!groups.has(key)) groups.set(key, { key, label, date, items: [] });
@@ -493,8 +565,8 @@ function groupItemsByDate(items) {
 
   groups.forEach((group) => {
     group.items.sort((a, b) => {
-      const ta = a.photo?.takenDateTime ? new Date(a.photo.takenDateTime) : null;
-      const tb = b.photo?.takenDateTime ? new Date(b.photo.takenDateTime) : null;
+      const ta = getItemTakenDate(a, centralizedData);
+      const tb = getItemTakenDate(b, centralizedData);
       if (!ta && !tb) return 0;
       if (!ta) return 1;
       if (!tb) return -1;
@@ -510,19 +582,19 @@ function groupItemsByDate(items) {
   });
 }
 
-function renderGallery(items, dateDescriptions = new Map()) {
+function renderGallery(items, dateDescriptions = new Map(), centralizedData = {}) {
   const grid = document.getElementById('photo-grid');
   const countEl = document.getElementById('photo-count');
   grid.innerHTML = '';
-  countEl.textContent = `${items.length} photo${items.length !== 1 ? 's' : ''}`;
+  countEl.textContent = `${items.length} item${items.length !== 1 ? 's' : ''}`;
 
-  const groups = groupItemsByDate(items);
+  const groups = groupItemsByDate(items, centralizedData);
   sortedPhotos = groups.flatMap((g) => g.items);
 
   groups.forEach((group) => {
     const heading = document.createElement('h2');
     heading.className = 'date-heading';
-    heading.textContent = `${group.label} · ${group.items.length} photo${
+    heading.textContent = `${group.label} · ${group.items.length} item${
       group.items.length !== 1 ? 's' : ''
     }`;
     grid.appendChild(heading);
@@ -550,6 +622,14 @@ function renderGallery(items, dateDescriptions = new Map()) {
       card.setAttribute('aria-label', hint);
       card.title = hint;
       card.innerHTML = `<img src="${thumb}" alt="${escapeHtml(item.name)}" loading="lazy" />`;
+      if (isMp4Item(item)) {
+        card.classList.add('video-card');
+        const badge = document.createElement('span');
+        badge.className = 'video-badge';
+        badge.textContent = '▶';
+        badge.setAttribute('aria-hidden', 'true');
+        card.appendChild(badge);
+      }
       card.addEventListener('click', () => openLightbox(item));
       card.addEventListener('keydown', (e) => {
         if (e.key === 'Enter' || e.key === ' ') openLightbox(item);
@@ -586,17 +666,38 @@ function showPrevPhoto() {
 function showLightboxItem(item) {
   const lb = document.getElementById('lightbox');
   const img = document.getElementById('lightbox-img');
+  const video = document.getElementById('lightbox-video');
+  const videoSource = document.getElementById('lightbox-video-source');
+  const videoError = document.getElementById('lightbox-video-error');
   const info = document.getElementById('lightbox-info');
   const descriptionEl = document.getElementById('lightbox-description');
+  currentLightboxItem = item;
+  videoError.hidden = true;
+  videoError.textContent = '';
 
-  // Show the thumbnail instantly so the lightbox never feels empty, then
-  // swap in the full-resolution original once it's fetched (Graph doesn't
-  // include @microsoft.graph.downloadUrl on the /shares children listing,
-  // so it has to be requested per item, on demand).
   const placeholder =
     item.thumbnails?.[0]?.large?.url || item.thumbnails?.[0]?.medium?.url || '';
-  img.src = item['@microsoft.graph.downloadUrl'] || placeholder;
-  img.alt = item.name;
+  if (isMp4Item(item)) {
+    video.pause();
+    video.removeAttribute('src');
+    const downloadUrl = item['@microsoft.graph.downloadUrl'];
+    if (downloadUrl) videoSource.src = downloadUrl;
+    else videoSource.removeAttribute('src');
+    video.hidden = false;
+    video.poster = placeholder;
+    video.controls = true;
+    video.preload = 'metadata';
+    img.hidden = true;
+    video.load();
+  } else {
+    video.pause();
+    videoSource.removeAttribute('src');
+    video.load();
+    video.hidden = true;
+    img.hidden = false;
+    img.src = item['@microsoft.graph.downloadUrl'] || placeholder;
+    img.alt = item.name;
+  }
 
   if (item.description) {
     descriptionEl.textContent = item.description;
@@ -630,26 +731,43 @@ function showLightboxItem(item) {
 
   if (!item['@microsoft.graph.downloadUrl']) {
     fetchFullResUrl(item).then((url) => {
-      // Only swap if the lightbox is still showing this same photo.
-      if (url && !lb.hidden && img.alt === item.name) {
+      if (lb.hidden || currentLightboxItem !== item) return;
+      if (!url) {
+        if (isMp4Item(item)) {
+          videoError.textContent = 'Could not retrieve this video from OneDrive. Please try again.';
+          videoError.hidden = false;
+        }
+      } else if (isMp4Item(item) && !video.hidden) {
+        videoSource.src = url;
+        video.load();
+      } else if (!isMp4Item(item) && img.alt === item.name) {
         img.src = url;
       }
     });
   }
 }
 
-/** Fetch the full-resolution download URL for a single item on demand,
- *  since Graph doesn't return @microsoft.graph.downloadUrl on the
- *  /shares/{shareId}/driveItem/children listing. */
+document.getElementById('lightbox-video').addEventListener('error', () => {
+  const error = document.getElementById('lightbox-video-error');
+  const messages = {
+    2: 'Could not load this video from OneDrive. Check access to the shared file and try again.',
+    3: 'The browser could not decode this MP4. Its video codec may not be supported here (for example, HEVC/H.265).',
+    4: 'The browser does not support this video format or MIME type. The MP4 may use an unsupported codec.',
+  };
+  error.textContent = messages[document.getElementById('lightbox-video').error?.code] ??
+    'Could not play this video in the current browser.';
+  error.hidden = false;
+});
+
+/** Fetch the full-resolution download URL when the children listing
+ *  does not include @microsoft.graph.downloadUrl. */
 async function fetchFullResUrl(item) {
   const driveId = item.parentReference?.driveId;
   if (!driveId || !lastAccessToken) return null;
 
   try {
-    const url =
-      `${GRAPH_API}/drives/${driveId}/items/${item.id}` +
-      `?$select=@microsoft.graph.downloadUrl`;
-    const resp = await fetch(url, {
+    // Graph omits @microsoft.graph.downloadUrl when $select is used.
+    const resp = await fetch(`${GRAPH_API}/drives/${driveId}/items/${item.id}`, {
       headers: { Authorization: `Bearer ${lastAccessToken}` },
     });
     if (!resp.ok) return null;
@@ -836,21 +954,26 @@ async function loadPhotos() {
     }
 
     photos = photoResult.items.filter(
-      (i) => i.file && (i.file.mimeType?.startsWith('image/') || i.image)
+      (i) => i.file && (
+        i.file.mimeType?.startsWith('image/') ||
+        i.file.mimeType === 'video/mp4' ||
+        i.image ||
+        isMp4Item(i)
+      )
     );
 
     if (!photos.length) {
       showError(
         photoAlbumShareUrl
-          ? 'No image files found in the configured photo album.'
-          : 'No image files found in the shared folder.'
+          ? 'No photos or MP4 videos found in the configured photo album.'
+          : 'No photos or MP4 videos found in the shared folder.'
       );
       return;
     }
 
     applyYamlFallbacks(photos, centralizedData);
 
-    renderGallery(photos, descriptions.byDate);
+    renderGallery(photos, descriptions.byDate, centralizedData);
     plotPhotosOnMap(photos);
     renderGalleryDescription(descriptions.global);
   } catch (err) {
@@ -908,6 +1031,7 @@ document.querySelectorAll('.tab').forEach((btn) => {
 function showPhotoOnMap(item) {
   const marker = photoMarkers.get(item);
   if (!marker) return;
+  document.getElementById('lightbox-video').pause();
   document.getElementById('lightbox').hidden = true;
   switchView('map');
   setTimeout(() => {
@@ -918,11 +1042,15 @@ function showPhotoOnMap(item) {
 
 // Lightbox close
 document.getElementById('lightbox-close').addEventListener('click', () => {
+  document.getElementById('lightbox-video').pause();
   document.getElementById('lightbox').hidden = true;
+  currentLightboxItem = null;
 });
 document.getElementById('lightbox').addEventListener('click', (e) => {
   if (e.currentTarget === e.target) {
+    document.getElementById('lightbox-video').pause();
     document.getElementById('lightbox').hidden = true;
+    currentLightboxItem = null;
   }
 });
 document.getElementById('lightbox-prev').addEventListener('click', (e) => {
@@ -935,7 +1063,11 @@ document.getElementById('lightbox-next').addEventListener('click', (e) => {
 });
 document.addEventListener('keydown', (e) => {
   if (document.getElementById('lightbox').hidden) return;
-  if (e.key === 'Escape') document.getElementById('lightbox').hidden = true;
+  if (e.key === 'Escape') {
+    document.getElementById('lightbox-video').pause();
+    document.getElementById('lightbox').hidden = true;
+    currentLightboxItem = null;
+  }
   if (e.key === 'ArrowRight') showNextPhoto();
   if (e.key === 'ArrowLeft') showPrevPhoto();
 });

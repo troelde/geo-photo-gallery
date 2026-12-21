@@ -52,7 +52,11 @@
     <button id="lightbox-next" class="lightbox-nav" aria-label="Next photo">›</button>
     <div id="lightbox-media">
       <img id="lightbox-img" src="" alt="" />
+      <video id="lightbox-video" hidden controls preload="metadata">
+        <source id="lightbox-video-source" type="video/mp4" />
+      </video>
     </div>
+    <div id="lightbox-video-error" class="lightbox-video-error" hidden></div>
     <div id="lightbox-description" class="lightbox-description" hidden></div>
     <div id="lightbox-info"></div>
     <button id="lightbox-view-on-map" class="lightbox-map-btn" hidden>📍 View on map</button>

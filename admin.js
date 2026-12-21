@@ -48,6 +48,37 @@ let selectedPhoto = null;
 // sidecar files have been fully retired.
 let centralizedData = {};
 
+function isMp4Item(item) {
+  return item?.file?.mimeType === 'video/mp4' ||
+    /\.mp4$/i.test(item?.name ?? '');
+}
+
+function getFilenameTakenDate(name) {
+  const match = name?.match(/(?:^|[^0-9])(\d{8})[_-](\d{6})(?=[^0-9]|$)/);
+  if (!match) return null;
+
+  const [, datePart, timePart] = match;
+  const year = Number(datePart.slice(0, 4));
+  const month = Number(datePart.slice(4, 6));
+  const day = Number(datePart.slice(6, 8));
+  const hour = Number(timePart.slice(0, 2));
+  const minute = Number(timePart.slice(2, 4));
+  const second = Number(timePart.slice(4, 6));
+  const date = new Date(Date.UTC(year, month - 1, day, hour, minute, second));
+
+  if (
+    date.getUTCFullYear() !== year ||
+    date.getUTCMonth() !== month - 1 ||
+    date.getUTCDate() !== day ||
+    date.getUTCHours() !== hour ||
+    date.getUTCMinutes() !== minute ||
+    date.getUTCSeconds() !== second
+  ) {
+    return null;
+  }
+  return date;
+}
+
 // The overall gallery description shown at the top of the public
 // gallery (metadata/description.md), and the text last successfully
 // saved -- used to detect unsaved changes.
@@ -89,14 +120,9 @@ function getShareUrl() {
 /** Fetch all children of a shared item, following nextLink pages. */
 async function fetchFolderChildren(token, shareUrl) {
   const shareId = encodeShareUrl(shareUrl);
-  const select = [
-    'id', 'name', 'description', 'file', 'folder', 'photo', 'location',
-    'image', 'parentReference',
-  ].join(',');
-
   const firstPage =
     `${GRAPH_API}/shares/${shareId}/driveItem/children` +
-    `?$select=${select}&$expand=thumbnails($select=medium,large)&$top=200`;
+    `?$expand=thumbnails&$top=200`;
 
   const headers = { Authorization: `Bearer ${token}` };
   const items = [];
@@ -352,18 +378,15 @@ function centralizedKeyFor(photo) {
   return Object.keys(centralizedData).find((k) => k.toLowerCase() === needle) ?? null;
 }
 
-/** Fetches the full-resolution direct download URL for a single photo,
- *  since the shared-folder children listing doesn't reliably include
- *  @microsoft.graph.downloadUrl. Mirrors app.js's fetchFullResUrl. */
+/** Fetches the full-resolution URL when the children listing does not
+ *  include @microsoft.graph.downloadUrl. Mirrors app.js's helper. */
 async function fetchFullResUrl(photo, token) {
   const driveId = photo.parentReference?.driveId;
   if (!driveId || !token) return null;
 
   try {
-    const url =
-      `${GRAPH_API}/drives/${driveId}/items/${photo.id}` +
-      `?$select=@microsoft.graph.downloadUrl`;
-    const resp = await fetch(url, {
+    // Graph omits @microsoft.graph.downloadUrl when $select is used.
+    const resp = await fetch(`${GRAPH_API}/drives/${driveId}/items/${photo.id}`, {
       headers: { Authorization: 'Bearer ' + token },
     });
     if (!resp.ok) return null;
@@ -1349,7 +1372,23 @@ function effectiveTakenDate(photo) {
     }
   }
 
-  return photo.photo?.takenDateTime ? new Date(photo.photo.takenDateTime) : null;
+  const filenameDate = getFilenameTakenDate(photo.name);
+  if (isMp4Item(photo) && filenameDate) return filenameDate;
+
+  if (photo.photo?.takenDateTime) {
+    const date = new Date(photo.photo.takenDateTime);
+    if (!isNaN(date)) return date;
+  }
+  if (filenameDate) return filenameDate;
+  if (photo.createdDateTime) {
+    const date = new Date(photo.createdDateTime);
+    if (!isNaN(date)) return date;
+  }
+  if (photo.lastModifiedDateTime) {
+    const date = new Date(photo.lastModifiedDateTime);
+    if (!isNaN(date)) return date;
+  }
+  return null;
 }
 
 /** Groups photos by calendar day (falls back to "Unknown date"),
@@ -1403,7 +1442,7 @@ function renderPhotoList(filterText = '') {
     ? photos.filter((p) => p.name.toLowerCase().includes(needle))
     : photos;
 
-  countEl.textContent = `${filtered.length} of ${photos.length} photos`;
+  countEl.textContent = `${filtered.length} of ${photos.length} items`;
 
   list.innerHTML = '';
   const groups = groupPhotosByDate(filtered);
@@ -1411,7 +1450,7 @@ function renderPhotoList(filterText = '') {
   groups.forEach((group) => {
     const heading = document.createElement('li');
     heading.className = 'admin-date-heading';
-    heading.textContent = `${group.label} · ${group.items.length} photo${
+    heading.textContent = `${group.label} · ${group.items.length} item${
       group.items.length !== 1 ? 's' : ''
     }`;
     list.appendChild(heading);
@@ -1427,6 +1466,7 @@ function renderPhotoList(filterText = '') {
         <span class="admin-photo-name">${escapeHtml(photo.name)}</span>
         ${hasOverride(photo) ? '<span class="admin-sidecar-badge" title="Has metadata overrides"></span>' : ''}
       `;
+      if (isMp4Item(photo)) li.classList.add('admin-video-item');
       li.addEventListener('click', () => selectPhoto(photo));
       list.appendChild(li);
     });
@@ -1632,7 +1672,20 @@ function selectPhoto(photo) {
   deletePhotoStatus('', null);
 
   const thumbEl = document.getElementById('admin-detail-thumb');
+  const videoEl = document.getElementById('admin-detail-video');
+  const videoSource = document.getElementById('admin-detail-video-source');
   thumbEl.src = photo.thumbnails?.[0]?.medium?.url ?? '';
+  videoEl.pause();
+  videoEl.hidden = true;
+  videoEl.removeAttribute('src');
+  videoSource.removeAttribute('src');
+  videoEl.load();
+  thumbEl.hidden = false;
+  if (isMp4Item(photo)) {
+    thumbEl.hidden = true;
+    videoEl.hidden = false;
+    videoEl.poster = photo.thumbnails?.[0]?.medium?.url ?? '';
+  }
   document.getElementById('admin-detail-filename').textContent = photo.name;
 
   const centralKey = centralizedKeyFor(photo);
@@ -1658,8 +1711,18 @@ function selectPhoto(photo) {
   // Swap in the full-resolution original once fetched, so the preview
   // isn't limited to OneDrive's small "medium" thumbnail size.
   if (lastAccessToken) {
-    fetchFullResUrl(photo, lastAccessToken).then((url) => {
-      if (url && selectedPhoto === photo) thumbEl.src = url;
+    const fullResUrl = photo['@microsoft.graph.downloadUrl']
+      ? Promise.resolve(photo['@microsoft.graph.downloadUrl'])
+      : fetchFullResUrl(photo, lastAccessToken);
+    fullResUrl.then((url) => {
+      if (url && selectedPhoto === photo) {
+        if (isMp4Item(photo)) {
+          videoSource.src = url;
+          videoEl.load();
+        } else {
+          thumbEl.src = url;
+        }
+      }
     });
   }
 }
@@ -1885,14 +1948,19 @@ async function loadAdminData() {
     }
 
     photos = photoResult.items.filter(
-      (i) => i.file && (i.file.mimeType?.startsWith('image/') || i.image)
+      (i) => i.file && (
+        i.file.mimeType?.startsWith('image/') ||
+        i.file.mimeType === 'video/mp4' ||
+        i.image ||
+        isMp4Item(i)
+      )
     );
 
     if (!photos.length) {
       showError(
         photoAlbumShareUrl
-          ? 'No image files found in the configured photo album.'
-          : 'No image files found in the shared folder.'
+          ? 'No photos or MP4 videos found in the configured photo album.'
+          : 'No photos or MP4 videos found in the shared folder.'
       );
       return;
     }

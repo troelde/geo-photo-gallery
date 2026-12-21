@@ -1,6 +1,6 @@
 # Geo Photo Gallery
 
-A static, client-side-only web app that displays photos from a shared OneDrive folder or configured photo album as a date-grouped gallery and an interactive GPS map (photo thumbnails plotted on OpenStreetMap / OpenTopoMap / satellite imagery).
+A static, client-side-only web app that displays photos and MP4 videos from a shared OneDrive folder or configured photo album as a date-grouped gallery and an interactive GPS map (media thumbnails plotted on OpenStreetMap / OpenTopoMap / satellite imagery).
 
 **Live demo:** https://troelde.github.io/geo-photo-gallery/
 
@@ -107,7 +107,9 @@ photoAlbum:
   shareURL: https://1drv.ms/a/...
 ```
 
-The app reads the album link from this file and loads photos from the album, while continuing to read `metadata/photos.yaml` and the description files from the shared folder. The album must be shared with a link the signed-in account can access. If `gallery.yaml` is absent or has no `photoAlbum.shareURL`, the app falls back to displaying images directly in the shared folder for backward compatibility.
+The app reads the album link from this file and loads photos and MP4 videos from the album, while continuing to read `metadata/photos.yaml` and the description files from the shared folder. The album must be shared with a link the signed-in account can access. If `gallery.yaml` is absent or has no `photoAlbum.shareURL`, the app falls back to displaying images and MP4 videos directly in the shared folder for backward compatibility.
+
+MP4 videos (`.mp4`, or items reported by OneDrive as `video/mp4`) are included alongside photos in the gallery and admin app. The gallery displays a play badge on video thumbnails and opens native browser video playback in the lightbox. Items are grouped chronologically using `metadata/photos.yaml` date overrides first, then a video filename timestamp (`YYYYMMDD_HHMMSS` or `YYYYMMDD-HHMMSS`), then the OneDrive taken date, filename timestamp, and creation date. Playback depends on the browser supporting the video's codecs; some MP4s, especially HEVC/H.265 videos, are not supported by every browser.
 
 ---
 

@@ -233,6 +233,24 @@ main {
   object-fit: cover;
   display: block;
 }
+.photo-card.video-card {
+  position: relative;
+}
+.video-badge {
+  position: absolute;
+  left: 0.6rem;
+  bottom: 0.6rem;
+  width: 2rem;
+  height: 2rem;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  background: rgba(0,0,0,0.72);
+  color: #fff;
+  font-size: 0.85rem;
+  pointer-events: none;
+}
 
 /* ---- Map ---- */
 #map-view {
@@ -398,6 +416,27 @@ body.map-mode #map {
   border-radius: var(--radius);
   filter: drop-shadow(0 8px 40px rgba(0,0,0,0.6));
   display: block;
+}
+#lightbox-img[hidden] {
+  display: none;
+}
+
+#lightbox-video {
+  width: 100%;
+  height: 100%;
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  border-radius: var(--radius);
+  background: #000;
+}
+#lightbox-video[hidden] {
+  display: none;
+}
+.lightbox-video-error {
+  max-width: min(90vw, 70rem);
+  color: #fecaca;
+  text-align: center;
 }
 
 #lightbox-media {

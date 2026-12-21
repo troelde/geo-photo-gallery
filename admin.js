@@ -38,7 +38,8 @@ let homeAccountId = null;
 let pendingAccessToken = null;
 let lastAccessToken = null;
 
-let photos = []; // image items in the shared folder
+let photos = []; // image items from the configured album or shared folder
+let sharedFolderItems = []; // items in the shared folder containing metadata/
 let selectedPhoto = null;
 
 // Centralized metadata/photos.yaml: a single YAML mapping of photo
@@ -85,10 +86,9 @@ function getShareUrl() {
   return fromQuery || CONFIG.shareUrl;
 }
 
-/** Fetch all children (photos, yaml sidecars, metadata folder, etc.) of
- *  the shared folder, following nextLink pages. */
-async function fetchFolderChildren(token) {
-  const shareId = encodeShareUrl(getShareUrl());
+/** Fetch all children of a shared item, following nextLink pages. */
+async function fetchFolderChildren(token, shareUrl) {
+  const shareId = encodeShareUrl(shareUrl);
   const select = [
     'id', 'name', 'description', 'file', 'folder', 'photo', 'location',
     'image', 'parentReference',
@@ -113,14 +113,52 @@ async function fetchFolderChildren(token) {
   return { ok: true, items };
 }
 
-/** Any item's parentReference points at the shared folder's own
- *  driveId/id -- needed to path-address the metadata/ subfolder for
- *  the centralized file without a separate folder-lookup call. */
-function getRootRef() {
-  const anyItem = photos.find((i) => i.parentReference?.driveId) || photos[0];
+/** Any root child's parentReference points at the shared folder's
+ *  driveId/id, which anchors metadata reads and writes. */
+function getRootRef(rootItems = sharedFolderItems) {
+  const anyItem = rootItems.find((i) => i.parentReference?.driveId);
   const driveId = anyItem?.parentReference?.driveId;
   const rootId = anyItem?.parentReference?.id;
   return driveId && rootId ? { driveId, rootId } : null;
+}
+
+/** Reads the optional photo album link from metadata/gallery.yaml. */
+async function fetchPhotoAlbumShareUrl(rootItems, token) {
+  if (!token) return null;
+  const root = getRootRef(rootItems);
+  if (!root) return null;
+
+  const url =
+    `${GRAPH_API}/drives/${root.driveId}/items/${root.rootId}:/metadata/gallery.yaml:/content`;
+  const resp = await fetch(url, {
+    headers: { Authorization: 'Bearer ' + token },
+  });
+  if (resp.status === 404) return null;
+  if (!resp.ok) {
+    throw new Error(`Could not read metadata/gallery.yaml (HTTP ${resp.status}).`);
+  }
+  if (typeof jsyaml === 'undefined') {
+    throw new Error('Could not parse metadata/gallery.yaml because the YAML parser is unavailable.');
+  }
+
+  const data = jsyaml.load(await resp.text());
+  const shareUrl = data?.photoAlbum?.shareURL;
+  if (shareUrl == null || shareUrl === '') return null;
+  if (typeof shareUrl !== 'string') {
+    throw new Error('metadata/gallery.yaml must set photoAlbum.shareURL to a URL.');
+  }
+
+  let parsedUrl;
+  try {
+    parsedUrl = new URL(shareUrl.trim());
+  } catch {
+    throw new Error('metadata/gallery.yaml contains an invalid photoAlbum.shareURL.');
+  }
+  if (parsedUrl.protocol !== 'https:') {
+    throw new Error('metadata/gallery.yaml photoAlbum.shareURL must use HTTPS.');
+  }
+
+  return parsedUrl.href;
 }
 
 /** Fetches the centralized metadata/photos.yaml file, if present (see
@@ -1823,33 +1861,50 @@ async function loadAdminData() {
     if (!token) return; // acquireTokenRedirect() is navigating away
     lastAccessToken = token;
 
-    const result = await fetchFolderChildren(token);
-    if (!result.ok) {
+    const rootResult = await fetchFolderChildren(token, shareUrl);
+    if (!rootResult.ok) {
       showError(
-        `Could not load photos (HTTP ${result.status}). ` +
+        `Could not load the shared folder (HTTP ${rootResult.status}). ` +
           'Check that your share URL is correct and that this account has ' +
           'edit access to the shared folder.'
       );
       return;
     }
 
-    photos = result.items.filter(
+    sharedFolderItems = rootResult.items;
+    const photoAlbumShareUrl = await fetchPhotoAlbumShareUrl(sharedFolderItems, token);
+    const photoResult = photoAlbumShareUrl
+      ? await fetchFolderChildren(token, photoAlbumShareUrl)
+      : rootResult;
+    if (!photoResult.ok) {
+      showError(
+        `Could not load photos from the configured album (HTTP ${photoResult.status}). ` +
+          'Check the photoAlbum.shareURL in metadata/gallery.yaml.'
+      );
+      return;
+    }
+
+    photos = photoResult.items.filter(
       (i) => i.file && (i.file.mimeType?.startsWith('image/') || i.image)
     );
 
     if (!photos.length) {
-      showError('No image files found in the shared folder.');
+      showError(
+        photoAlbumShareUrl
+          ? 'No image files found in the configured photo album.'
+          : 'No image files found in the shared folder.'
+      );
       return;
     }
 
-    centralizedData = await fetchCentralizedMetadata(result.items, token);
+    centralizedData = await fetchCentralizedMetadata(sharedFolderItems, token);
 
-    galleryDescriptionText = await fetchGalleryDescription(result.items, token);
+    galleryDescriptionText = await fetchGalleryDescription(sharedFolderItems, token);
     lastSavedDescriptionText = galleryDescriptionText;
     document.getElementById('admin-description-text').value = galleryDescriptionText;
     renderDescriptionPreview();
 
-    const dayMap = await fetchDayDescriptions(result.items, token);
+    const dayMap = await fetchDayDescriptions(sharedFolderItems, token);
     dayDescriptionTexts = Object.fromEntries(dayMap);
     dayDescriptionDates = computeDayDescriptionDates();
     selectedDayKey = null;

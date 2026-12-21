@@ -1,6 +1,6 @@
 # Geo Photo Gallery
 
-A static, client-side-only web app that displays your publicly shared OneDrive photo folder as a date-grouped gallery and an interactive GPS map (photo thumbnails plotted on OpenStreetMap / OpenTopoMap / satellite imagery).
+A static, client-side-only web app that displays photos from a shared OneDrive folder or configured photo album as a date-grouped gallery and an interactive GPS map (photo thumbnails plotted on OpenStreetMap / OpenTopoMap / satellite imagery).
 
 **Live demo:** https://troelde.github.io/geo-photo-gallery/
 
@@ -98,6 +98,17 @@ Both support standard Markdown (headings, bold/italic, links, lists, etc.), rend
 
 You can hand-edit `metadata/description.md` and `metadata/YYYYMMDD-description.md` directly in OneDrive, or edit (and create missing per-day files) from the **Admin App**'s "Gallery Description" and "Day Descriptions" tabs (see below).
 
+### Using a OneDrive photo album
+
+The app's `shareUrl` (or `?shareUrl=` override) should point to the ordinary OneDrive folder that contains `metadata/`. To use a OneDrive photo album as the gallery's photo source, add `metadata/gallery.yaml` to that folder:
+
+```yaml
+photoAlbum:
+  shareURL: https://1drv.ms/a/...
+```
+
+The app reads the album link from this file and loads photos from the album, while continuing to read `metadata/photos.yaml` and the description files from the shared folder. The album must be shared with a link the signed-in account can access. If `gallery.yaml` is absent or has no `photoAlbum.shareURL`, the app falls back to displaying images directly in the shared folder for backward compatibility.
+
 ---
 
 ## GPS, Description & Date Overrides via metadata/photos.yaml
@@ -162,7 +173,7 @@ You can override the configured share URL at runtime with a `?shareUrl=` query p
 https://troelde.github.io/geo-photo-gallery/?shareUrl=https://1drv.ms/f/...OTHER_LINK
 ```
 
-This is handy for sharing links to a specific album without redeploying. If the parameter is absent, `config.js`'s `shareUrl` is used as the default.
+This is handy for sharing links to a different gallery without redeploying. The parameter should point to the ordinary folder containing that gallery's metadata; its `metadata/gallery.yaml` selects the photo album. If the parameter is absent, `config.js`'s `shareUrl` is used as the default.
 
 ---
 

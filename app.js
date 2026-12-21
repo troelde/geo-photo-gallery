@@ -66,9 +66,9 @@ function getShareUrl() {
 }
 
 
-/** Fetch all image children of a shared folder, following nextLink pages. */
-async function fetchShareChildren(token) {
-  const shareId = encodeShareUrl(getShareUrl());
+/** Fetch all children of a shared item, following nextLink pages. */
+async function fetchShareChildren(token, shareUrl) {
+  const shareId = encodeShareUrl(shareUrl);
   const select = [
     'id', 'name', 'description', 'file', 'folder', 'photo', 'location',
     'image', 'parentReference', '@microsoft.graph.downloadUrl',
@@ -91,6 +91,50 @@ async function fetchShareChildren(token) {
   }
 
   return { ok: true, items };
+}
+
+/** Reads the optional photo album link from metadata/gallery.yaml.
+ *  The shared folder remains the source of gallery metadata; its album
+ *  link, when configured, supplies the photo collection instead. */
+async function fetchPhotoAlbumShareUrl(rootItems, token) {
+  if (!token) return null;
+
+  const anyItem = rootItems.find((i) => i.parentReference?.driveId);
+  const driveId = anyItem?.parentReference?.driveId;
+  const rootId = anyItem?.parentReference?.id;
+  if (!driveId || !rootId) return null;
+
+  const url =
+    `${GRAPH_API}/drives/${driveId}/items/${rootId}:/metadata/gallery.yaml:/content`;
+  const resp = await fetch(url, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (resp.status === 404) return null;
+  if (!resp.ok) {
+    throw new Error(`Could not read metadata/gallery.yaml (HTTP ${resp.status}).`);
+  }
+  if (typeof jsyaml === 'undefined') {
+    throw new Error('Could not parse metadata/gallery.yaml because the YAML parser is unavailable.');
+  }
+
+  const data = jsyaml.load(await resp.text());
+  const shareUrl = data?.photoAlbum?.shareURL;
+  if (shareUrl == null || shareUrl === '') return null;
+  if (typeof shareUrl !== 'string') {
+    throw new Error('metadata/gallery.yaml must set photoAlbum.shareURL to a URL.');
+  }
+
+  let parsedUrl;
+  try {
+    parsedUrl = new URL(shareUrl.trim());
+  } catch {
+    throw new Error('metadata/gallery.yaml contains an invalid photoAlbum.shareURL.');
+  }
+  if (parsedUrl.protocol !== 'https:') {
+    throw new Error('metadata/gallery.yaml photoAlbum.shareURL must use HTTPS.');
+  }
+
+  return parsedUrl.href;
 }
 
 /** Looks inside `metadata/` for:
@@ -764,33 +808,46 @@ async function loadPhotos() {
 
     lastAccessToken = token;
 
-    const result = await fetchShareChildren(token);
+    const rootResult = await fetchShareChildren(token, getShareUrl());
 
-    if (!result.ok) {
+    if (!rootResult.ok) {
       showError(
-        `Could not load photos (HTTP ${result.status}). ` +
-          'Check that your share URL is correct and set to "Anyone with the link".'
+        `Could not load the shared folder (HTTP ${rootResult.status}). ` +
+          'Check that your folder share URL is correct and set to "Anyone with the link".'
       );
       return;
     }
 
-    photos = result.items.filter(
+    const [photoAlbumShareUrl, descriptions, centralizedData] = await Promise.all([
+      fetchPhotoAlbumShareUrl(rootResult.items, token),
+      fetchDescriptions(rootResult.items, token),
+      fetchCentralizedMetadata(rootResult.items, token),
+    ]);
+    const photoResult = photoAlbumShareUrl
+      ? await fetchShareChildren(token, photoAlbumShareUrl)
+      : rootResult;
+
+    if (!photoResult.ok) {
+      showError(
+        `Could not load photos from the configured album (HTTP ${photoResult.status}). ` +
+          'Check the photoAlbum.shareURL in metadata/gallery.yaml.'
+      );
+      return;
+    }
+
+    photos = photoResult.items.filter(
       (i) => i.file && (i.file.mimeType?.startsWith('image/') || i.image)
     );
 
     if (!photos.length) {
-      showError('No image files found in the shared folder.');
+      showError(
+        photoAlbumShareUrl
+          ? 'No image files found in the configured photo album.'
+          : 'No image files found in the shared folder.'
+      );
       return;
     }
 
-    // Look for optional metadata/description.md (gallery-wide) and
-    // metadata/YYYYMMDD-description.md (per-day) files, and the
-    // centralized metadata/photos.yaml file providing per-photo
-    // GPS/description/date overrides, before rendering.
-    const [descriptions, centralizedData] = await Promise.all([
-      fetchDescriptions(result.items, token),
-      fetchCentralizedMetadata(result.items, token),
-    ]);
     applyYamlFallbacks(photos, centralizedData);
 
     renderGallery(photos, descriptions.byDate);

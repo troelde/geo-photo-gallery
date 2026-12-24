@@ -142,7 +142,7 @@ main {
 .error-banner a { color: var(--accent); }
 .error-banner code, .error-banner strong { font-weight: 600; }
 
-/* ---- Gallery Description (from OneDrive metadata/*.md) ---- */
+/* ---- Gallery Description (from OneDrive *.md) ---- */
 .gallery-description {
   background: var(--surface);
   border: 1px solid var(--border);
@@ -171,7 +171,7 @@ main {
   font-size: 0.9em;
 }
 
-/* Per-date description (metadata/YYYYMMDD-description.md), shown under
+/* Per-date description (YYYYMMDD-description.md), shown under
    each date heading in the gallery. */
 .date-description {
   color: var(--muted);

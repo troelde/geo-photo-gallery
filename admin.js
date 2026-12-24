@@ -2,7 +2,7 @@
 // Geo Photo Gallery — Admin App
 //
 // Lets the OneDrive share owner create/update/delete per-photo entries
-// in the centralized metadata/photos.yaml file that app.js reads as
+// in the centralized photos.yaml file that app.js reads as
 // GPS position / description / taken-date fallbacks for photos
 // missing that metadata natively.
 //
@@ -27,7 +27,7 @@ const msalConfig = {
   },
 };
 
-// Files.ReadWrite (not just Files.Read) so metadata/photos.yaml can be
+// Files.ReadWrite (not just Files.Read) so photos.yaml can be
 // created, overwritten, and deleted.
 const loginRequest = { scopes: ['User.Read', 'Files.ReadWrite'] };
 const tokenRequest = { scopes: ['Files.ReadWrite'] };
@@ -39,10 +39,10 @@ let pendingAccessToken = null;
 let lastAccessToken = null;
 
 let photos = []; // image items from the configured album or shared folder
-let sharedFolderItems = []; // items in the shared folder containing metadata/
+let sharedFolderItems = []; // items in the shared folder
 let selectedPhoto = null;
 
-// Centralized metadata/photos.yaml: a single YAML mapping of photo
+// Centralized photos.yaml: a single YAML mapping of photo
 // filename -> {position, description, date}. This is the sole store
 // for admin-managed overrides; the legacy per-photo <name>.yaml
 // sidecar files have been fully retired.
@@ -80,12 +80,12 @@ function getFilenameTakenDate(name) {
 }
 
 // The overall gallery description shown at the top of the public
-// gallery (metadata/description.md), and the text last successfully
+// gallery (description.md), and the text last successfully
 // saved -- used to detect unsaved changes.
 let galleryDescriptionText = '';
 let lastSavedDescriptionText = '';
 
-// Per-day descriptions (metadata/YYYYMMDD-description.md), one per
+// Per-day descriptions (YYYYMMDD-description.md), one per
 // calendar day that has at least one photo. dayDescriptionDates is the
 // list of candidate days derived from the photos themselves;
 // dayDescriptionTexts maps 'YYYY-MM-DD' -> saved text (only present if
@@ -148,46 +148,46 @@ function getRootRef(rootItems = sharedFolderItems) {
   return driveId && rootId ? { driveId, rootId } : null;
 }
 
-/** Reads the optional photo album link from metadata/gallery.yaml. */
+/** Reads the optional photo album link from gallery.yaml. */
 async function fetchPhotoAlbumShareUrl(rootItems, token) {
   if (!token) return null;
   const root = getRootRef(rootItems);
   if (!root) return null;
 
   const url =
-    `${GRAPH_API}/drives/${root.driveId}/items/${root.rootId}:/metadata/gallery.yaml:/content`;
+    `${GRAPH_API}/drives/${root.driveId}/items/${root.rootId}:/gallery.yaml:/content`;
   const resp = await fetch(url, {
     headers: { Authorization: 'Bearer ' + token },
   });
   if (resp.status === 404) return null;
   if (!resp.ok) {
-    throw new Error(`Could not read metadata/gallery.yaml (HTTP ${resp.status}).`);
+    throw new Error(`Could not read gallery.yaml (HTTP ${resp.status}).`);
   }
   if (typeof jsyaml === 'undefined') {
-    throw new Error('Could not parse metadata/gallery.yaml because the YAML parser is unavailable.');
+    throw new Error('Could not parse gallery.yaml because the YAML parser is unavailable.');
   }
 
   const data = jsyaml.load(await resp.text());
   const shareUrl = data?.photoAlbum?.shareURL;
   if (shareUrl == null || shareUrl === '') return null;
   if (typeof shareUrl !== 'string') {
-    throw new Error('metadata/gallery.yaml must set photoAlbum.shareURL to a URL.');
+    throw new Error('gallery.yaml must set photoAlbum.shareURL to a URL.');
   }
 
   let parsedUrl;
   try {
     parsedUrl = new URL(shareUrl.trim());
   } catch {
-    throw new Error('metadata/gallery.yaml contains an invalid photoAlbum.shareURL.');
+    throw new Error('gallery.yaml contains an invalid photoAlbum.shareURL.');
   }
   if (parsedUrl.protocol !== 'https:') {
-    throw new Error('metadata/gallery.yaml photoAlbum.shareURL must use HTTPS.');
+    throw new Error('gallery.yaml photoAlbum.shareURL must use HTTPS.');
   }
 
   return parsedUrl.href;
 }
 
-/** Fetches the centralized metadata/photos.yaml file, if present (see
+/** Fetches the centralized photos.yaml file, if present (see
  *  the matching function in app.js -- same file/shape). Missing
  *  file/folder, a fetch failure, or malformed YAML all just yield {}
  *  (best-effort). */
@@ -200,7 +200,7 @@ async function fetchCentralizedMetadata(rootItems, token) {
 
   try {
     const url =
-      `${GRAPH_API}/drives/${driveId}/items/${rootId}:/metadata/photos.yaml:/content`;
+      `${GRAPH_API}/drives/${driveId}/items/${rootId}:/photos.yaml:/content`;
     const resp = await fetch(url, {
       headers: { Authorization: 'Bearer ' + token },
     });
@@ -212,17 +212,14 @@ async function fetchCentralizedMetadata(rootItems, token) {
   }
 }
 
-/** Writes the entire in-memory centralizedData map back to
- *  metadata/photos.yaml. Path-addressing this write auto-creates the
- *  metadata/ folder if it doesn't exist yet. Returns true on
- *  success. */
+/** Writes the entire in-memory centralizedData map back to photos.yaml. */
 async function saveCentralizedMetadata() {
   const root = getRootRef();
   if (!root || !lastAccessToken) return false;
 
   try {
     const url =
-      `${GRAPH_API}/drives/${root.driveId}/items/${root.rootId}:/metadata/photos.yaml:/content`;
+      `${GRAPH_API}/drives/${root.driveId}/items/${root.rootId}:/photos.yaml:/content`;
     const resp = await fetch(url, {
       method: 'PUT',
       headers: {
@@ -249,7 +246,7 @@ async function fetchGalleryDescription(rootItems, token) {
 
   try {
     const url =
-      `${GRAPH_API}/drives/${driveId}/items/${rootId}:/metadata/description.md:/content`;
+      `${GRAPH_API}/drives/${driveId}/items/${rootId}:/description.md:/content`;
     const resp = await fetch(url, {
       headers: { Authorization: 'Bearer ' + token },
     });
@@ -260,16 +257,14 @@ async function fetchGalleryDescription(rootItems, token) {
   }
 }
 
-/** Writes the given Markdown text back to metadata/description.md.
- *  Path-addressing this write auto-creates the metadata/ folder if it
- *  doesn't exist yet. Returns true on success. */
+/** Writes the given Markdown text back to description.md. */
 async function saveGalleryDescription(text) {
   const root = getRootRef();
   if (!root || !lastAccessToken) return false;
 
   try {
     const url =
-      `${GRAPH_API}/drives/${root.driveId}/items/${root.rootId}:/metadata/description.md:/content`;
+      `${GRAPH_API}/drives/${root.driveId}/items/${root.rootId}:/description.md:/content`;
     const resp = await fetch(url, {
       method: 'PUT',
       headers: {
@@ -291,30 +286,18 @@ function compactDateKey(dateKey) {
   return dateKey.replace(/-/g, '');
 }
 
-/** Fetches every existing metadata/YYYYMMDD-description.md file's
+/** Fetches every existing YYYYMMDD-description.md file's
  *  content (see the matching function in app.js -- same file/shape:
  *  plain Markdown text per calendar day). Returns a
  *  Map<'YYYY-MM-DD', string>; days with no file simply have no entry
- *  (missing folder/files or any failure just yields an empty map --
+ *  (missing files or any failure just yields an empty map --
  *  best-effort, same as app.js). */
 async function fetchDayDescriptions(rootItems, token) {
   const empty = new Map();
-  const metadataFolder = rootItems.find(
-    (i) => i.folder && i.name?.toLowerCase() === 'metadata'
-  );
-  const driveId = metadataFolder?.parentReference?.driveId;
-  if (!metadataFolder || !driveId || !token) return empty;
+  if (!token) return empty;
 
   try {
-    const childrenUrl =
-      `${GRAPH_API}/drives/${driveId}/items/${metadataFolder.id}/children` +
-      `?$select=id,name,file&$top=200`;
-    const childrenResp = await fetch(childrenUrl, {
-      headers: { Authorization: 'Bearer ' + token },
-    });
-    if (!childrenResp.ok) return empty;
-    const childrenData = await childrenResp.json();
-    const files = (childrenData.value ?? []).filter((c) => c.file);
+    const files = rootItems.filter((c) => c.file);
 
     const dateFileRegex = /^(\d{8})-description\.md$/i;
     const matches = files
@@ -323,6 +306,11 @@ async function fetchDayDescriptions(rootItems, token) {
 
     const texts = await Promise.all(
       matches.map(async (x) => {
+        const driveId = x.file.parentReference?.driveId;
+        if (!driveId) {
+          console.error(`Missing drive ID for ${x.file.name}.`);
+          return '';
+        }
         const contentUrl = `${GRAPH_API}/drives/${driveId}/items/${x.file.id}/content`;
         const resp = await fetch(contentUrl, {
           headers: { Authorization: 'Bearer ' + token },
@@ -343,11 +331,7 @@ async function fetchDayDescriptions(rootItems, token) {
   }
 }
 
-/** Writes the given Markdown text to metadata/YYYYMMDD-description.md
- *  for the given 'YYYY-MM-DD' date key. Path-addressing this write
- *  auto-creates the metadata/ folder and/or the file itself if either
- *  doesn't exist yet -- so this both creates missing per-day files and
- *  updates existing ones. Returns true on success. */
+/** Creates or updates YYYYMMDD-description.md for a 'YYYY-MM-DD' date key. */
 async function saveDayDescription(dateKey, text) {
   const root = getRootRef();
   if (!root || !lastAccessToken) return false;
@@ -355,7 +339,7 @@ async function saveDayDescription(dateKey, text) {
   try {
     const filename = `${compactDateKey(dateKey)}-description.md`;
     const url =
-      `${GRAPH_API}/drives/${root.driveId}/items/${root.rootId}:/metadata/${filename}:/content`;
+      `${GRAPH_API}/drives/${root.driveId}/items/${root.rootId}:/${filename}:/content`;
     const resp = await fetch(url, {
       method: 'PUT',
       headers: {
@@ -574,7 +558,7 @@ async function handleSaveDescription() {
       descriptionStatus('Saved ✓', 'success');
     } else {
       descriptionStatus(
-        'Save failed — could not write metadata/description.md.',
+        'Save failed — could not write description.md.',
         'error'
       );
     }
@@ -655,8 +639,8 @@ function selectDayDescription(day) {
 
   document.getElementById('admin-daydesc-heading').textContent = day.label;
   document.getElementById('admin-daydesc-file-status').textContent = exists
-    ? `Editing existing metadata/${compactDateKey(day.key)}-description.md`
-    : `No file yet — saving will create metadata/${compactDateKey(day.key)}-description.md`;
+    ? `Editing existing ${compactDateKey(day.key)}-description.md`
+    : `No file yet — saving will create ${compactDateKey(day.key)}-description.md`;
   document.getElementById('admin-daydesc-text').value = text;
   renderDayDescPreview();
   dayDescStatus('');
@@ -680,12 +664,12 @@ async function handleSaveDayDescription() {
       dayDescriptionTexts[selectedDayKey] = text;
       lastSavedDayText = text;
       document.getElementById('admin-daydesc-file-status').textContent =
-        `Editing existing metadata/${compactDateKey(selectedDayKey)}-description.md`;
+        `Editing existing ${compactDateKey(selectedDayKey)}-description.md`;
       dayDescStatus(wasNew ? 'Created ✓' : 'Saved ✓', 'success');
       renderDayDescriptionList();
     } else {
       dayDescStatus(
-        `Save failed — could not write metadata/${compactDateKey(selectedDayKey)}-description.md.`,
+        `Save failed — could not write ${compactDateKey(selectedDayKey)}-description.md.`,
         'error'
       );
     }
@@ -699,7 +683,7 @@ async function handleSaveDayDescription() {
 // ---- PDF export ------------------------------------------------
 
 /** The effective description shown for a photo: the centralized
- *  metadata/photos.yaml override if present and non-blank, else the
+ *  photos.yaml override if present and non-blank, else the
  *  photo's real OneDrive/EXIF description, else null. A blank/
  *  whitespace-only override does NOT count as an override (falls
  *  back to the real description instead) -- this avoids silently
@@ -716,7 +700,7 @@ function effectiveDescription(photo) {
 }
 
 /** The effective GPS position for a photo: the centralized
- *  metadata/photos.yaml position override if present, else the
+ *  photos.yaml position override if present, else the
  *  photo's real EXIF/OneDrive location, else null. Mirrors the
  *  override precedence in applyYamlFallbackFields in app.js. */
 function effectivePosition(photo) {
@@ -1351,7 +1335,7 @@ function formatDateGroup(date) {
 }
 
 /** The date used to group a photo, mirroring what the public gallery
- *  actually displays: the photo's centralized metadata/photos.yaml
+ *  actually displays: the photo's centralized photos.yaml
  *  `date` override if it has one, else its real EXIF/OneDrive taken
  *  date, else null (grouped under "Unknown date"). Duplicates the
  *  date-string/Date-object parsing from applyYamlFallbackFields in
@@ -1775,7 +1759,7 @@ async function handleSave(e) {
 
     if (!ok) {
       delete centralizedData[centralKey];
-      formStatus('Save failed — could not write metadata/photos.yaml.', 'error');
+      formStatus('Save failed — could not write photos.yaml.', 'error');
       return;
     }
 
@@ -1806,7 +1790,7 @@ async function handleDelete() {
 
     if (!ok) {
       centralizedData[centralKey] = removedEntry;
-      formStatus('Remove failed — could not write metadata/photos.yaml.', 'error');
+      formStatus('Remove failed — could not write photos.yaml.', 'error');
       return;
     }
 
@@ -1833,7 +1817,7 @@ function deletePhotoStatus(message, kind) {
  *  itself (via Graph's DELETE /drives/{driveId}/items/{itemId} --
  *  requires the Files.ReadWrite scope this app already requests),
  *  distinct from handleDelete() above which only removes its
- *  metadata/photos.yaml override entry. Also removes any existing
+ *  photos.yaml override entry. Also removes any existing
  *  override entry for it (since the photo no longer exists to apply
  *  one to) and updates the in-memory photo list/UI on success. Asks
  *  for confirmation first since this can't be undone from the app. */
@@ -1942,7 +1926,7 @@ async function loadAdminData() {
     if (!photoResult.ok) {
       showError(
         `Could not load photos from the configured album (HTTP ${photoResult.status}). ` +
-          'Check the photoAlbum.shareURL in metadata/gallery.yaml.'
+          'Check the photoAlbum.shareURL in gallery.yaml.'
       );
       return;
     }

@@ -166,7 +166,7 @@ async function fetchShareChildren(token, shareUrl) {
   return { ok: true, items };
 }
 
-/** Reads the optional photo album link from metadata/gallery.yaml.
+/** Reads the optional photo album link from gallery.yaml.
  *  The shared folder remains the source of gallery metadata; its album
  *  link, when configured, supplies the photo collection instead. */
 async function fetchPhotoAlbumShareUrl(rootItems, token) {
@@ -178,67 +178,60 @@ async function fetchPhotoAlbumShareUrl(rootItems, token) {
   if (!driveId || !rootId) return null;
 
   const url =
-    `${GRAPH_API}/drives/${driveId}/items/${rootId}:/metadata/gallery.yaml:/content`;
+    `${GRAPH_API}/drives/${driveId}/items/${rootId}:/gallery.yaml:/content`;
   const resp = await fetch(url, {
     headers: { Authorization: `Bearer ${token}` },
   });
   if (resp.status === 404) return null;
   if (!resp.ok) {
-    throw new Error(`Could not read metadata/gallery.yaml (HTTP ${resp.status}).`);
+    throw new Error(`Could not read gallery.yaml (HTTP ${resp.status}).`);
   }
   if (typeof jsyaml === 'undefined') {
-    throw new Error('Could not parse metadata/gallery.yaml because the YAML parser is unavailable.');
+    throw new Error('Could not parse gallery.yaml because the YAML parser is unavailable.');
   }
 
   const data = jsyaml.load(await resp.text());
   const shareUrl = data?.photoAlbum?.shareURL;
   if (shareUrl == null || shareUrl === '') return null;
   if (typeof shareUrl !== 'string') {
-    throw new Error('metadata/gallery.yaml must set photoAlbum.shareURL to a URL.');
+    throw new Error('gallery.yaml must set photoAlbum.shareURL to a URL.');
   }
 
   let parsedUrl;
   try {
     parsedUrl = new URL(shareUrl.trim());
   } catch {
-    throw new Error('metadata/gallery.yaml contains an invalid photoAlbum.shareURL.');
+    throw new Error('gallery.yaml contains an invalid photoAlbum.shareURL.');
   }
   if (parsedUrl.protocol !== 'https:') {
-    throw new Error('metadata/gallery.yaml photoAlbum.shareURL must use HTTPS.');
+    throw new Error('gallery.yaml photoAlbum.shareURL must use HTTPS.');
   }
 
   return parsedUrl.href;
 }
 
-/** Looks inside `metadata/` for:
+/** Looks in the shared folder for:
  *   - `description.md` — an overall gallery intro/description
  *   - `YYYYMMDD-description.md` — a per-day description, shown under that
  *     day's heading in the gallery (YYYYMMDD must match a date group's key)
  *  Returns { global: string|null, byDate: Map<'YYYY-MM-DD', string> }.
- *  Missing folder/files or any failure just yields empty results — this
+ *  Missing files or any failure just yields empty results — this
  *  is a nice-to-have, not required for the gallery to function. */
 async function fetchDescriptions(rootItems, token) {
   const empty = { global: null, byDate: new Map() };
 
-  const metadataFolder = rootItems.find(
-    (i) => i.folder && i.name?.toLowerCase() === 'metadata'
-  );
-  const driveId = metadataFolder?.parentReference?.driveId;
-  if (!metadataFolder || !driveId || !token) return empty;
+  if (!token) return empty;
 
   try {
-    const childrenUrl =
-      `${GRAPH_API}/drives/${driveId}/items/${metadataFolder.id}/children` +
-      `?$select=id,name,file&$top=200`;
-    const childrenResp = await fetch(childrenUrl, {
-      headers: { Authorization: `Bearer ${token}` },
-    });
-    if (!childrenResp.ok) return empty;
-    const childrenData = await childrenResp.json();
-    const files = (childrenData.value ?? []).filter((c) => c.file);
+    const files = rootItems.filter((c) => c.file);
 
-    const fetchText = async (itemId) => {
-      const contentUrl = `${GRAPH_API}/drives/${driveId}/items/${itemId}/content`;
+    const fetchText = async (file) => {
+      const driveId = file.parentReference?.driveId;
+      if (!driveId) {
+        console.error(`Missing drive ID for ${file.name}.`);
+        return null;
+      }
+      const contentUrl = `${GRAPH_API}/drives/${driveId}/items/${file.id}/content`;
       const resp = await fetch(contentUrl, {
         headers: { Authorization: `Bearer ${token}` },
       });
@@ -254,8 +247,8 @@ async function fetchDescriptions(rootItems, token) {
       .filter((x) => x.match);
 
     const [globalText, ...dateTexts] = await Promise.all([
-      globalFile ? fetchText(globalFile.id) : Promise.resolve(null),
-      ...dateFiles.map((x) => fetchText(x.file.id)),
+      globalFile ? fetchText(globalFile) : Promise.resolve(null),
+      ...dateFiles.map((x) => fetchText(x.file)),
     ]);
 
     const byDate = new Map();
@@ -274,7 +267,7 @@ async function fetchDescriptions(rootItems, token) {
 }
 
 /** Applies GPS/description/date override fields from a parsed YAML
- *  data object (the centralized metadata/photos.yaml entry) onto a
+ *  data object (the centralized photos.yaml entry) onto a
  *  photo, in place. Any field present (non-null) in the YAML data
  *  overrides the photo's real EXIF/OneDrive value for that field --
  *  this lets photos.yaml both fill gaps (missing EXIF) and correct
@@ -323,7 +316,7 @@ function applyYamlFallbackFields(photo, data) {
   }
 }
 
-/** Fetches the centralized metadata/photos.yaml file, if present: a
+/** Fetches the centralized photos.yaml file, if present: a
  *  single YAML mapping of photo filename -> {position, description,
  *  date}. This is the sole source of GPS/description/date fallback
  *  data for the gallery (legacy per-photo <name>.yaml sidecars are no
@@ -342,7 +335,7 @@ async function fetchCentralizedMetadata(rootItems, token) {
 
   try {
     const url =
-      `${GRAPH_API}/drives/${driveId}/items/${rootId}:/metadata/photos.yaml:/content`;
+      `${GRAPH_API}/drives/${driveId}/items/${rootId}:/photos.yaml:/content`;
     const resp = await fetch(url, {
       headers: { Authorization: `Bearer ${token}` },
     });
@@ -354,7 +347,7 @@ async function fetchCentralizedMetadata(rootItems, token) {
   }
 }
 
-/** Looks up per-photo overrides in the centralized metadata/photos.yaml
+/** Looks up per-photo overrides in the centralized photos.yaml
  *  file (see fetchCentralizedMetadata) and applies them onto matching
  *  photos, in place. Per-photo entries can provide:
  *   - a `position` dict with `lat`/`long` (or `latitude`/`longitude`,
@@ -948,7 +941,7 @@ async function loadPhotos() {
     if (!photoResult.ok) {
       showError(
         `Could not load photos from the configured album (HTTP ${photoResult.status}). ` +
-          'Check the photoAlbum.shareURL in metadata/gallery.yaml.'
+          'Check the photoAlbum.shareURL in gallery.yaml.'
       );
       return;
     }

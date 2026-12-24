@@ -75,10 +75,10 @@ Sign-in uses [MSAL.js](https://github.com/AzureAD/microsoft-authentication-libra
 | Lightbox | Click any photo for a full-resolution view, fetched on demand from Microsoft Graph, with prev/next navigation |
 | Jump to map | Photos with GPS data show a "📍 View on map" button in the lightbox that switches to the Map tab centered on that photo's pin |
 | Photo descriptions | OneDrive file descriptions are shown as an overlay caption in the lightbox and as a hover tooltip in the gallery grid |
-| Gallery & per-day descriptions | Optional Markdown files in a `metadata` subfolder are rendered above the gallery and/or under each date heading (see below) |
+| Gallery & per-day descriptions | Optional Markdown files in the shared folder are rendered above the gallery and/or under each date heading (see below) |
 | Map view | GPS-tagged photos plotted as thumbnail pins, with a layer switcher for Topographic (OpenTopoMap), Streets (OSM), and Satellite (Esri) |
 | No-GPS handling | A legend shows how many photos lack GPS data; those are still browsable in the Gallery |
-| YAML metadata overrides | An entry in the centralized `metadata/photos.yaml` file can supply or override GPS coordinates, a description, and/or a taken date for a photo, even replacing existing OneDrive/EXIF values (see below) |
+| YAML metadata overrides | An entry in the centralized `photos.yaml` file can supply or override GPS coordinates, a description, and/or a taken date for a photo, even replacing existing OneDrive/EXIF values (see below) |
 | Sticky header/tabs | The title bar and Gallery/Map tabs stay pinned while scrolling |
 | Pagination | Automatically fetches all pages from Graph (>200 photos) |
 | No build tools | Plain HTML/CSS/JS, zero dependencies to install |
@@ -87,35 +87,37 @@ Sign-in uses [MSAL.js](https://github.com/AzureAD/microsoft-authentication-libra
 
 ## Gallery & Per-Day Descriptions
 
-You can add optional Markdown files to a `metadata` subfolder inside your shared OneDrive folder to add narrative text to the gallery:
+You can add optional Markdown files directly to your shared OneDrive folder to add narrative text to the gallery:
 
 | File | Where it's rendered |
 |------|----------------------|
-| `metadata/description.md` | Above the whole gallery, as an introduction/overview |
-| `metadata/YYYYMMDD-description.md` | Under that day's date heading in the gallery (e.g. `metadata/20250712-description.md` for July 12, 2025) |
+| `description.md` | Above the whole gallery, as an introduction/overview |
+| `YYYYMMDD-description.md` | Under that day's date heading in the gallery (e.g. `20250712-description.md` for July 12, 2025) |
 
 Both support standard Markdown (headings, bold/italic, links, lists, etc.), rendered client-side with [marked.js](https://marked.js.org/). Links always open in a new tab so readers don't navigate away from the gallery. Files are optional — omit either or both if you don't need them.
 
-You can hand-edit `metadata/description.md` and `metadata/YYYYMMDD-description.md` directly in OneDrive, or edit (and create missing per-day files) from the **Admin App**'s "Gallery Description" and "Day Descriptions" tabs (see below).
+You can hand-edit `description.md` and `YYYYMMDD-description.md` directly in OneDrive, or edit (and create missing per-day files) from the **Admin App**'s "Gallery Description" and "Day Descriptions" tabs (see below).
 
 ### Using a OneDrive photo album
 
-The app's `shareUrl` (or `?shareUrl=` override) should point to the ordinary OneDrive folder that contains `metadata/`. To use a OneDrive photo album as the gallery's photo source, add `metadata/gallery.yaml` to that folder:
+The app's `shareUrl` (or `?shareUrl=` override) should point to the ordinary OneDrive folder containing the metadata files. To use a OneDrive photo album as the gallery's photo source, add `gallery.yaml` directly to that folder:
 
 ```yaml
 photoAlbum:
   shareURL: https://1drv.ms/a/...
 ```
 
-The app reads the album link from this file and loads photos and MP4 videos from the album, while continuing to read `metadata/photos.yaml` and the description files from the shared folder. The album must be shared with a link the signed-in account can access. If `gallery.yaml` is absent or has no `photoAlbum.shareURL`, the app falls back to displaying images and MP4 videos directly in the shared folder for backward compatibility.
+The app reads the album link from this file and loads photos and MP4 videos from the album, while continuing to read `photos.yaml` and the description files from the shared folder. The album must be shared with a link the signed-in account can access. If `gallery.yaml` is absent or has no `photoAlbum.shareURL`, the app falls back to displaying images and MP4 videos directly in the shared folder for backward compatibility.
 
-MP4 videos (`.mp4`, or items reported by OneDrive as `video/mp4`) are included alongside photos in the gallery and admin app. The gallery displays a play badge on video thumbnails and opens native browser video playback in the lightbox. Items are grouped chronologically using `metadata/photos.yaml` date overrides first, then a video filename timestamp (`YYYYMMDD_HHMMSS` or `YYYYMMDD-HHMMSS`), then the OneDrive taken date, filename timestamp, and creation date. Playback depends on the browser supporting the video's codecs; some MP4s, especially HEVC/H.265 videos, are not supported by every browser.
+Existing galleries that keep metadata in a `metadata` subfolder must move those files into the shared folder root. The app does not read the old subfolder.
+
+MP4 videos (`.mp4`, or items reported by OneDrive as `video/mp4`) are included alongside photos in the gallery and admin app. The gallery displays a play badge on video thumbnails and opens native browser video playback in the lightbox. Items are grouped chronologically using `photos.yaml` date overrides first, then a video filename timestamp (`YYYYMMDD_HHMMSS` or `YYYYMMDD-HHMMSS`), then the OneDrive taken date, filename timestamp, and creation date. Playback depends on the browser supporting the video's codecs; some MP4s, especially HEVC/H.265 videos, are not supported by every browser.
 
 ---
 
-## GPS, Description & Date Overrides via metadata/photos.yaml
+## GPS, Description & Date Overrides via photos.yaml
 
-If a photo has no GPS location in its EXIF data, no description set in OneDrive, and/or no taken date in its metadata, you can supply any of these manually via a single centralized YAML file, `metadata/photos.yaml`, inside the shared OneDrive folder — one YAML mapping of `<photo filename>: { position, description, date }` entries for the whole gallery:
+If a photo has no GPS location in its EXIF data, no description set in OneDrive, and/or no taken date in its metadata, you can supply any of these manually via a single centralized YAML file, `photos.yaml`, inside the shared OneDrive folder — one YAML mapping of `<photo filename>: { position, description, date }` entries for the whole gallery:
 
 ```yaml
 IMG_1234.jpg:
@@ -130,23 +132,23 @@ IMG_5678.jpg:
 
 `date` accepts `YYYY-MM-DD` (midnight is assumed) or `YYYY-MM-DDTHH:MM` (date + time of day). All fields are optional and independent — include only what you need per photo. Any field present in a photo's entry **overrides** its real EXIF GPS location, OneDrive description, or EXIF taken date, even if OneDrive/EXIF already has a value — this lets you both fill gaps (e.g. scanned photos, screenshots, or camera gear that doesn't record GPS/dates) and correct wrong or undesired metadata. Fields you omit from an entry are left untouched (the photo's real EXIF/OneDrive value is used as-is). A blank/whitespace-only `description` is treated the same as omitting it — it falls back to the real EXIF/OneDrive description rather than hiding it, since an intentionally blank caption is rarely useful and this avoids surprising missing captions from stray empty entries.
 
-You can hand-edit `metadata/photos.yaml` directly in OneDrive, or use the **Admin App** below for a form-based UI. The file (and its `metadata/` folder, if missing) is created automatically on first save from the Admin App.
+You can hand-edit `photos.yaml` directly in OneDrive, or use the **Admin App** below for a form-based UI. The file is created automatically on first save from the Admin App if it does not exist.
 
 ---
 
 ## Admin App
 
-`admin.html` is a standalone page (not linked from the public gallery) for creating, editing, and deleting per-photo metadata overrides (GPS position, description, taken date) without touching OneDrive directly. It reads/writes the centralized `metadata/photos.yaml` file described above.
+`admin.html` is a standalone page (not linked from the public gallery) for creating, editing, and deleting per-photo metadata overrides (GPS position, description, taken date) without touching OneDrive directly. It reads/writes the centralized `photos.yaml` file described above.
 
 - Open it by navigating to it directly, e.g. `https://troelde.github.io/geo-photo-gallery/admin.html` (or `admin.html` locally). It supports the same `?shareUrl=` override as the gallery.
 - Sign in with the **OneDrive account that owns** the shared folder — writing files only works if that account actually has edit rights on the drive.
 - The app has four tabs: **📷 Photos**, **📝 Gallery Description**, **🗓️ Day Descriptions**, and **📄 Export PDF**.
-- **Gallery Description tab**: edit the overall gallery intro (`metadata/description.md`) in a Markdown textarea with a live-updating rendered preview alongside it, and save it back to OneDrive with **Save description**.
-- **Day Descriptions tab**: lists every calendar day that has at least one photo (grouped the same way as the Photos tab, using `photos.yaml` date overrides where set), with a dot badge marking days that already have a `metadata/YYYYMMDD-description.md` file. Selecting a day opens the same split Markdown/preview editor — if that day's file doesn't exist yet, the editor starts empty and **Save description** *creates* `metadata/YYYYMMDD-description.md` for that date; if it already exists, Save just updates it.
+- **Gallery Description tab**: edit the overall gallery intro (`description.md`) in a Markdown textarea with a live-updating rendered preview alongside it, and save it back to OneDrive with **Save description**.
+- **Day Descriptions tab**: lists every calendar day that has at least one photo (grouped the same way as the Photos tab, using `photos.yaml` date overrides where set), with a dot badge marking days that already have a `YYYYMMDD-description.md` file. Selecting a day opens the same split Markdown/preview editor — if that day's file doesn't exist yet, the editor starts empty and **Save description** *creates* `YYYYMMDD-description.md` for that date; if it already exists, Save just updates it.
 - **Photos tab**: pick a photo from the filterable list on the left, grouped by date taken (using its `photos.yaml` date override if set, else its real EXIF/OneDrive taken date, same as the public gallery) — a small dot badge marks photos that already have overrides. The right panel shows the photo's real OneDrive/EXIF metadata (description, GPS, taken date) as read-only reference, plus an editable form for the Latitude/Longitude, Description, and Date/Time overrides.
 - **Position picker map**: instead of typing decimal coordinates, click anywhere on the small map under the Position fields to drop/move a pin (the Latitude/Longitude fields update automatically), or drag the pin to fine-tune it. Right-click the map or the pin (long-press on touch) to clear the position. The map centers on the photo's existing override position if set, otherwise on its real EXIF GPS location for reference, if it has one.
-- **Save** writes the form's fields to that photo's entry in `metadata/photos.yaml`. Leave a field blank to omit it.
-- **Remove overrides** deletes the photo's entry from `metadata/photos.yaml` — it does not touch the actual photo file in OneDrive.
+- **Save** writes the form's fields to that photo's entry in `photos.yaml`. Leave a field blank to omit it.
+- **Remove overrides** deletes the photo's entry from `photos.yaml` — it does not touch the actual photo file in OneDrive.
 - **Delete photo from OneDrive** (danger zone, below the form) permanently deletes the photo file itself from your OneDrive via the Microsoft Graph API, after a confirmation prompt. This cannot be undone from the app (check your OneDrive recycle bin if you change your mind). Any existing metadata override for that photo is cleaned up automatically, and the photo is removed from the list immediately.
 - **Export PDF tab**: click **Generate & download PDF** to build a single PDF of the whole gallery entirely in your browser (no server involved) — a title page (generation date + the gallery description), one section per day (with that day's description, if any), and its photos laid out **4 per page** in a 2×2 grid, each with its image (medium/large OneDrive thumbnail), effective caption, taken date, and a "View on map" link (if it has a GPS position). The caption word-wraps onto up to 2 lines if it's long (only truncated with an ellipsis as a last resort if still too long); taken date stays on a single line. A status line shows progress ("Rendering photo N of M…") while it builds; if an individual photo's thumbnail can't be fetched, that photo's cell still renders its caption/metadata and an "(image unavailable)" note instead of failing the whole export.
 - Some "smart" punctuation from rich-text editors — most notably a non-breaking hyphen (e.g. in "Wi‑Fi" or a place name like "Ny‑Ålesund") — isn't supported by the PDF's built-in font and would otherwise render as garbled/overlapping text; these are automatically normalized to a plain ASCII hyphen in the PDF export.
@@ -175,7 +177,7 @@ You can override the configured share URL at runtime with a `?shareUrl=` query p
 https://troelde.github.io/geo-photo-gallery/?shareUrl=https://1drv.ms/f/...OTHER_LINK
 ```
 
-This is handy for sharing links to a different gallery without redeploying. The parameter should point to the ordinary folder containing that gallery's metadata; its `metadata/gallery.yaml` selects the photo album. If the parameter is absent, `config.js`'s `shareUrl` is used as the default.
+This is handy for sharing links to a different gallery without redeploying. The parameter should point to the ordinary folder containing that gallery's metadata; its `gallery.yaml` selects the photo album. If the parameter is absent, `config.js`'s `shareUrl` is used as the default.
 
 ---
 
@@ -185,7 +187,7 @@ This is handy for sharing links to a different gallery without redeploying. The 
 geo-photo-gallery/
 ├── index.html    — Gallery app shell + HTML structure
 ├── app.js        — MSAL auth, OneDrive Graph API, gallery + map logic
-├── admin.html    — Standalone admin app shell (edit metadata/photos.yaml overrides)
+├── admin.html    — Standalone admin app shell (edit photos.yaml overrides)
 ├── admin.js      — Admin app: MSAL auth (write scope), list/edit/save/delete
 ├── admin.css     — Admin app layout styles (loaded alongside style.css)
 ├── style.css     — Dark-theme responsive styles

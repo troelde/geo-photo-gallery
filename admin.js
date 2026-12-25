@@ -43,10 +43,11 @@ let sharedFolderItems = []; // items in the shared folder
 let selectedPhoto = null;
 
 // Centralized photos.yaml: a single YAML mapping of photo
-// filename -> {position, description, date}. This is the sole store
+// filename -> {position, description, date, hidden}. This is the sole store
 // for admin-managed overrides; the legacy per-photo <name>.yaml
 // sidecar files have been fully retired.
 let centralizedData = {};
+let metadataWriteInProgress = false;
 
 function isMp4Item(item) {
   return item?.file?.mimeType === 'video/mp4' ||
@@ -190,29 +191,28 @@ async function fetchPhotoAlbumShareUrl(rootItems, token) {
   return parsedUrl.href;
 }
 
-/** Fetches the centralized photos.yaml file, if present (see
- *  the matching function in app.js -- same file/shape). Missing
- *  file/folder, a fetch failure, or malformed YAML all just yield {}
- *  (best-effort). */
+/** Fetches the centralized photos.yaml file, if present. */
 async function fetchCentralizedMetadata(rootItems, token) {
-  if (!token) return {};
+  if (!token) throw new Error('Sign in to read photos.yaml.');
+  if (typeof jsyaml === 'undefined') throw new Error('Could not parse photos.yaml because the YAML parser is unavailable.');
   const anyItem = rootItems.find((i) => i.parentReference?.driveId);
   const driveId = anyItem?.parentReference?.driveId;
   const rootId = anyItem?.parentReference?.id;
-  if (!driveId || !rootId) return {};
+  if (!driveId || !rootId) throw new Error('Cannot locate photos.yaml in the shared folder.');
 
-  try {
-    const url =
-      `${GRAPH_API}/drives/${driveId}/items/${rootId}:/photos.yaml:/content`;
-    const resp = await fetch(url, {
-      headers: { Authorization: 'Bearer ' + token },
-    });
-    if (!resp.ok) return {};
-    const data = jsyaml.load(await resp.text());
-    return data && typeof data === 'object' ? data : {};
-  } catch {
-    return {};
+  const url =
+    `${GRAPH_API}/drives/${driveId}/items/${rootId}:/photos.yaml:/content`;
+  const resp = await fetch(url, {
+    headers: { Authorization: 'Bearer ' + token },
+  });
+  if (resp.status === 404) return {};
+  if (!resp.ok) throw new Error(`Could not read photos.yaml (HTTP ${resp.status}).`);
+  const data = jsyaml.load(await resp.text());
+  if (data == null) return {};
+  if (typeof data !== 'object' || Array.isArray(data)) {
+    throw new Error('photos.yaml must contain a mapping of filenames to metadata.');
   }
+  return data;
 }
 
 /** Writes the entire in-memory centralizedData map back to photos.yaml. */
@@ -363,6 +363,23 @@ async function saveDayDescription(dateKey, text) {
 function centralizedKeyFor(photo) {
   const needle = photo.name.toLowerCase();
   return Object.keys(centralizedData).find((k) => k.toLowerCase() === needle) ?? null;
+}
+
+function isHiddenPhoto(photo) {
+  const key = centralizedKeyFor(photo);
+  return key != null && centralizedData[key]?.hidden === true;
+}
+
+function hasRemovableOverrides(photo) {
+  const key = centralizedKeyFor(photo);
+  return key != null && Object.keys(centralizedData[key] || {}).some((field) => field !== 'hidden');
+}
+
+function setMetadataWriteInProgress(inProgress) {
+  metadataWriteInProgress = inProgress;
+  for (const id of ['admin-save-btn', 'admin-delete-btn', 'admin-visibility-btn']) {
+    document.getElementById(id).disabled = inProgress;
+  }
 }
 
 /** Fetches the full-resolution URL when the children listing does not
@@ -1312,8 +1329,9 @@ async function generateGalleryPdf(onProgress) {
   const cellHeight = (gridBottom - gridTop - cellGapY * (gridRows - 1)) / gridRows;
   const maxInlineLines = Math.max(1, Math.floor((cellHeight - 80 - 12 - 11 - 11 - 6) / 11));
 
-  const groups = groupPhotosByDate(photos);
-  const totalPhotos = photos.length;
+  const visiblePhotos = photos.filter((photo) => !isHiddenPhoto(photo));
+  const groups = groupPhotosByDate(visiblePhotos);
+  const totalPhotos = visiblePhotos.length;
   let photoIndex = 0;
 
   for (const group of groups) {
@@ -1591,6 +1609,7 @@ function renderPhotoList(filterText = '') {
       li.innerHTML = `
         <img src="${thumbUrl}" alt="" loading="lazy" />
         <span class="admin-photo-name">${escapeHtml(photo.name)}</span>
+        ${isHiddenPhoto(photo) ? '<span class="admin-hidden-badge">Hidden</span>' : ''}
         ${hasOverride(photo) ? '<span class="admin-sidecar-badge" title="Has metadata overrides"></span>' : ''}
       `;
       if (isMp4Item(photo)) li.classList.add('admin-video-item');
@@ -1789,6 +1808,7 @@ function populateForm(data) {
 }
 
 function selectPhoto(photo) {
+  if (metadataWriteInProgress) return;
   selectedPhoto = photo;
 
   renderPhotoList(document.getElementById('admin-filter').value);
@@ -1796,7 +1816,7 @@ function selectPhoto(photo) {
   document.getElementById('admin-detail-empty').hidden = true;
   document.getElementById('admin-detail-content').hidden = false;
   formStatus('', null);
-  deletePhotoStatus('', null);
+  visibilityStatus('', null);
 
   const thumbEl = document.getElementById('admin-detail-thumb');
   const videoEl = document.getElementById('admin-detail-video');
@@ -1816,7 +1836,8 @@ function selectPhoto(photo) {
   document.getElementById('admin-detail-filename').textContent = photo.name;
 
   const centralKey = centralizedKeyFor(photo);
-  document.getElementById('admin-delete-btn').hidden = centralKey == null;
+  document.getElementById('admin-delete-btn').hidden = !hasRemovableOverrides(photo);
+  updateVisibilityButton(photo);
 
   renderExifInfo(photo);
 
@@ -1880,7 +1901,7 @@ function buildSidecarObject() {
 
 async function handleSave(e) {
   e.preventDefault();
-  if (!selectedPhoto || !lastAccessToken) return;
+  if (!selectedPhoto || !lastAccessToken || metadataWriteInProgress) return;
 
   const obj = buildSidecarObject();
   if (Object.keys(obj).length === 0) {
@@ -1891,44 +1912,50 @@ async function handleSave(e) {
     return;
   }
 
-  const saveBtn = document.getElementById('admin-save-btn');
-  saveBtn.disabled = true;
+  const photo = selectedPhoto;
+  const centralKey = centralizedKeyFor(photo) ?? photo.name;
+  const previousEntry = centralizedData[centralKey];
+  if (previousEntry?.hidden === true) obj.hidden = true;
+  setMetadataWriteInProgress(true);
   formStatus('Saving…', null);
 
   try {
-    const centralKey = centralizedKeyFor(selectedPhoto) ?? selectedPhoto.name;
     centralizedData[centralKey] = obj;
     const ok = await saveCentralizedMetadata();
 
     if (!ok) {
-      delete centralizedData[centralKey];
+      if (previousEntry === undefined) delete centralizedData[centralKey];
+      else centralizedData[centralKey] = previousEntry;
       formStatus('Save failed — could not write photos.yaml.', 'error');
       return;
     }
 
-    document.getElementById('admin-delete-btn').hidden = false;
+    if (selectedPhoto === photo) document.getElementById('admin-delete-btn').hidden = false;
     renderPhotoList(document.getElementById('admin-filter').value);
     formStatus('Saved ✓', 'success');
   } catch (err) {
+    if (previousEntry === undefined) delete centralizedData[centralKey];
+    else centralizedData[centralKey] = previousEntry;
     formStatus('Save failed: ' + err.message, 'error');
   } finally {
-    saveBtn.disabled = false;
+    setMetadataWriteInProgress(false);
   }
 }
 
 async function handleDelete() {
-  if (!selectedPhoto || !lastAccessToken) return;
-  const centralKey = centralizedKeyFor(selectedPhoto);
+  if (!selectedPhoto || !lastAccessToken || metadataWriteInProgress) return;
+  const photo = selectedPhoto;
+  const centralKey = centralizedKeyFor(photo);
   if (centralKey == null) return;
-  if (!confirm(`Remove all metadata overrides for "${selectedPhoto.name}"?`)) return;
+  if (!confirm(`Remove metadata overrides for "${photo.name}"? Its visibility will not change.`)) return;
 
-  const deleteBtn = document.getElementById('admin-delete-btn');
-  deleteBtn.disabled = true;
+  setMetadataWriteInProgress(true);
   formStatus('Removing…', null);
 
   const removedEntry = centralizedData[centralKey];
   try {
-    delete centralizedData[centralKey];
+    if (removedEntry?.hidden === true) centralizedData[centralKey] = { hidden: true };
+    else delete centralizedData[centralKey];
     const ok = await saveCentralizedMetadata();
 
     if (!ok) {
@@ -1937,84 +1964,60 @@ async function handleDelete() {
       return;
     }
 
-    clearForm();
-    deleteBtn.hidden = true;
+    if (selectedPhoto === photo) {
+      clearForm();
+      document.getElementById('admin-delete-btn').hidden = true;
+    }
     renderPhotoList(document.getElementById('admin-filter').value);
     formStatus('Removed ✓', 'success');
   } catch (err) {
     centralizedData[centralKey] = removedEntry;
     formStatus('Remove failed: ' + err.message, 'error');
   } finally {
-    deleteBtn.disabled = false;
+    setMetadataWriteInProgress(false);
   }
 }
 
-function deletePhotoStatus(message, kind) {
-  const el = document.getElementById('admin-delete-photo-status');
+function visibilityStatus(message, kind) {
+  const el = document.getElementById('admin-visibility-status');
   el.textContent = message;
   el.className = 'admin-status' + (kind ? ` ${kind}` : '');
   el.hidden = !message;
 }
 
-/** Permanently deletes the photo's underlying file from OneDrive
- *  itself (via Graph's DELETE /drives/{driveId}/items/{itemId} --
- *  requires the Files.ReadWrite scope this app already requests),
- *  distinct from handleDelete() above which only removes its
- *  photos.yaml override entry. Also removes any existing
- *  override entry for it (since the photo no longer exists to apply
- *  one to) and updates the in-memory photo list/UI on success. Asks
- *  for confirmation first since this can't be undone from the app. */
-async function handleDeletePhoto() {
-  if (!selectedPhoto || !lastAccessToken) return;
-  if (
-    !confirm(
-      `Permanently delete "${selectedPhoto.name}" from OneDrive? This cannot be undone from here.`
-    )
-  ) {
-    return;
-  }
+function updateVisibilityButton(photo) {
+  document.getElementById('admin-visibility-btn').textContent =
+    isHiddenPhoto(photo) ? 'Show in gallery' : 'Hide from gallery';
+}
 
-  const btn = document.getElementById('admin-delete-photo-btn');
-  btn.disabled = true;
-  deletePhotoStatus('Deleting…', null);
+async function handleToggleVisibility() {
+  if (!selectedPhoto || !lastAccessToken || metadataWriteInProgress) return;
+  const photo = selectedPhoto;
+  const key = centralizedKeyFor(photo) ?? photo.name;
+  const previousEntry = centralizedData[key];
+  const hiding = !isHiddenPhoto(photo);
+  const nextEntry = { ...previousEntry };
+  if (hiding) nextEntry.hidden = true;
+  else delete nextEntry.hidden;
 
-  const driveId = selectedPhoto.parentReference?.driveId;
-  const itemId = selectedPhoto.id;
-  if (!driveId || !itemId) {
-    deletePhotoStatus('Delete failed — missing drive/item id for this photo.', 'error');
-    btn.disabled = false;
-    return;
-  }
-
+  setMetadataWriteInProgress(true);
+  visibilityStatus(hiding ? 'Hiding…' : 'Restoring…', null);
   try {
-    const resp = await fetch(`${GRAPH_API}/drives/${driveId}/items/${itemId}`, {
-      method: 'DELETE',
-      headers: { Authorization: 'Bearer ' + lastAccessToken },
-    });
-    if (!resp.ok && resp.status !== 404) {
-      throw new Error(`HTTP ${resp.status}`);
-    }
-
-    // Clean up any metadata override for the now-deleted photo, best
-    // effort -- a failure here shouldn't be reported as the delete
-    // itself having failed, since the photo file is already gone.
-    const centralKey = centralizedKeyFor(selectedPhoto);
-    if (centralKey != null) {
-      delete centralizedData[centralKey];
-      await saveCentralizedMetadata().catch(() => {});
-    }
-
-    photos = photos.filter((p) => p.id !== itemId);
-    selectedPhoto = null;
-    document.getElementById('admin-detail-content').hidden = true;
-    const emptyEl = document.getElementById('admin-detail-empty');
-    emptyEl.textContent = 'Photo deleted ✓ — select another photo on the left to view or edit its metadata.';
-    emptyEl.hidden = false;
+    if (Object.keys(nextEntry).length) centralizedData[key] = nextEntry;
+    else delete centralizedData[key];
+    if (!await saveCentralizedMetadata()) throw new Error('could not write photos.yaml.');
     renderPhotoList(document.getElementById('admin-filter').value);
+    if (selectedPhoto === photo) {
+      updateVisibilityButton(photo);
+      document.getElementById('admin-delete-btn').hidden = !hasRemovableOverrides(photo);
+      visibilityStatus(hiding ? 'Hidden from gallery ✓' : 'Visible in gallery ✓', 'success');
+    }
   } catch (err) {
-    deletePhotoStatus('Delete failed: ' + err.message, 'error');
+    if (previousEntry === undefined) delete centralizedData[key];
+    else centralizedData[key] = previousEntry;
+    if (selectedPhoto === photo) visibilityStatus('Visibility update failed: ' + err.message, 'error');
   } finally {
-    btn.disabled = false;
+    setMetadataWriteInProgress(false);
   }
 }
 
@@ -2117,7 +2120,7 @@ document.getElementById('admin-signin-btn').addEventListener('click', signIn);
 document.getElementById('admin-signout-btn').addEventListener('click', signOut);
 document.getElementById('admin-sidecar-form').addEventListener('submit', handleSave);
 document.getElementById('admin-delete-btn').addEventListener('click', handleDelete);
-document.getElementById('admin-delete-photo-btn').addEventListener('click', handleDeletePhoto);
+document.getElementById('admin-visibility-btn').addEventListener('click', handleToggleVisibility);
 document.getElementById('admin-filter').addEventListener('input', (e) => {
   renderPhotoList(e.target.value);
 });

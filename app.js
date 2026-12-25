@@ -324,28 +324,29 @@ function applyYamlFallbackFields(photo, data) {
  *  longer read here -- see applyYamlFallbacks below). Path-addressed
  *  directly off the shared folder's own root item, so no folder
  *  search is needed -- any child's parentReference already points at
- *  that root driveId/id. Missing file/folder, a fetch failure, or
- *  malformed YAML all just yield {} (best-effort). */
+ *  that root driveId/id. A missing file means no overrides. */
 async function fetchCentralizedMetadata(rootItems, token) {
-  if (!token || typeof jsyaml === 'undefined') return {};
+  if (!token) throw new Error('Sign in to read photos.yaml.');
+  if (typeof jsyaml === 'undefined') throw new Error('Could not parse photos.yaml because the YAML parser is unavailable.');
 
   const anyItem = rootItems.find((i) => i.parentReference?.driveId);
   const driveId = anyItem?.parentReference?.driveId;
   const rootId = anyItem?.parentReference?.id;
-  if (!driveId || !rootId) return {};
+  if (!driveId || !rootId) throw new Error('Cannot locate photos.yaml in the shared folder.');
 
-  try {
-    const url =
-      `${GRAPH_API}/drives/${driveId}/items/${rootId}:/photos.yaml:/content`;
-    const resp = await fetch(url, {
-      headers: { Authorization: `Bearer ${token}` },
-    });
-    if (!resp.ok) return {};
-    const data = jsyaml.load(await resp.text());
-    return data && typeof data === 'object' ? data : {};
-  } catch {
-    return {};
+  const url =
+    `${GRAPH_API}/drives/${driveId}/items/${rootId}:/photos.yaml:/content`;
+  const resp = await fetch(url, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (resp.status === 404) return {};
+  if (!resp.ok) throw new Error(`Could not read photos.yaml (HTTP ${resp.status}).`);
+  const data = jsyaml.load(await resp.text());
+  if (data == null) return {};
+  if (typeof data !== 'object' || Array.isArray(data)) {
+    throw new Error('photos.yaml must contain a mapping of filenames to metadata.');
   }
+  return data;
 }
 
 /** Looks up per-photo overrides in the centralized photos.yaml
@@ -999,6 +1000,12 @@ async function loadPhotos() {
       return;
     }
 
+    const hiddenNames = new Set(
+      Object.entries(centralizedData)
+        .filter(([, entry]) => entry?.hidden === true)
+        .map(([name]) => name.toLowerCase())
+    );
+    photos = photos.filter((photo) => !hiddenNames.has(photo.name.toLowerCase()));
     applyYamlFallbacks(photos, centralizedData);
 
     renderGallery(photos, descriptions.byDate, centralizedData);

@@ -85,7 +85,7 @@ Sign-in uses [MSAL.js](https://github.com/AzureAD/microsoft-authentication-libra
 | Gallery & per-day descriptions | Optional Markdown files in the shared folder are rendered above the gallery and/or under each date heading (see below) |
 | Map view | GPS-tagged photos plotted as thumbnail pins, with a layer switcher for Topographic (OpenTopoMap), Streets (OSM), and Satellite (Esri) |
 | No-GPS handling | A legend shows how many photos lack GPS data; those are still browsable in the Gallery |
-| YAML metadata overrides | An entry in the centralized `photos.yaml` file can supply or override GPS coordinates, a description, and/or a taken date for a photo, even replacing existing OneDrive/EXIF values (see below) |
+| YAML metadata overrides | An entry in the centralized `photos.yaml` file can hide an item or supply GPS coordinates, a description, and/or a taken date, even replacing existing OneDrive/EXIF values (see below) |
 | Sticky header/tabs | The title bar and Gallery/Map tabs stay pinned while scrolling |
 | Pagination | Automatically fetches all pages from Graph (>200 photos) |
 | No build tools | Plain HTML/CSS/JS, zero dependencies to install |
@@ -122,9 +122,9 @@ MP4 videos (`.mp4`, or items reported by OneDrive as `video/mp4`) are included a
 
 ---
 
-## GPS, Description & Date Overrides via photos.yaml
+## Media metadata via photos.yaml
 
-If a photo has no GPS location in its EXIF data, no description set in OneDrive, and/or no taken date in its metadata, you can supply any of these manually via a single centralized YAML file, `photos.yaml`, inside the shared OneDrive folder — one YAML mapping of `<photo filename>: { position, description, date }` entries for the whole gallery:
+You can hide a photo or video or override its GPS location, description, and date via a single centralized YAML file, `photos.yaml`, inside the shared OneDrive folder — one entry per filename for the whole gallery:
 
 ```yaml
 IMG_1234.jpg:
@@ -135,7 +135,10 @@ IMG_1234.jpg:
   date: 2025-06-15T14:30
 IMG_5678.jpg:
   description: Just a caption, no GPS/date override needed
+  hidden: true
 ```
+
+Set `hidden: true` to omit a photo or video from the gallery, map, and PDF export. This does not restrict access to the original OneDrive file or album.
 
 `date` accepts `YYYY-MM-DD` (midnight is assumed) or `YYYY-MM-DDTHH:MM` (date + time of day). All fields are optional and independent — include only what you need per photo. Any field present in a photo's entry **overrides** its real EXIF GPS location, OneDrive description, or EXIF taken date, even if OneDrive/EXIF already has a value — this lets you both fill gaps (e.g. scanned photos, screenshots, or camera gear that doesn't record GPS/dates) and correct wrong or undesired metadata. Fields you omit from an entry are left untouched (the photo's real EXIF/OneDrive value is used as-is). A blank/whitespace-only `description` is treated the same as omitting it — it falls back to the real EXIF/OneDrive description rather than hiding it, since an intentionally blank caption is rarely useful and this avoids surprising missing captions from stray empty entries.
 
@@ -157,8 +160,8 @@ You can hand-edit `photos.yaml` directly in OneDrive, or use the **Admin App** b
 - **Photos tab**: pick a photo from the filterable list on the left, grouped by date taken (using its `photos.yaml` date override if set, else its real EXIF/OneDrive taken date, same as the public gallery) — a small dot badge marks photos that already have overrides. The right panel shows the photo's real OneDrive/EXIF metadata (description, GPS, taken date) as read-only reference, plus an editable form for the Latitude/Longitude, Description, and Date/Time overrides.
 - **Position picker map**: instead of typing decimal coordinates, click anywhere on the small map under the Position fields to drop/move a pin (the Latitude/Longitude fields update automatically), or drag the pin to fine-tune it. Right-click the map or the pin (long-press on touch) to clear the position. The map centers on the photo's existing override position if set, otherwise on its real EXIF GPS location for reference, if it has one.
 - **Save** writes the form's fields to that photo's entry in `photos.yaml`. Leave a field blank to omit it.
-- **Remove overrides** deletes the photo's entry from `photos.yaml` — it does not touch the actual photo file in OneDrive.
-- **Delete photo from OneDrive** (danger zone, below the form) permanently deletes the photo file itself from your OneDrive via the Microsoft Graph API, after a confirmation prompt. This cannot be undone from the app (check your OneDrive recycle bin if you change your mind). Any existing metadata override for that photo is cleaned up automatically, and the photo is removed from the list immediately.
+- **Remove overrides** removes the photo's metadata overrides without changing its visibility or touching the OneDrive file.
+- **Hide from gallery** sets `hidden: true` in `photos.yaml` without deleting the original. Hidden items remain marked in Admin; select **Show in gallery** to restore them.
 - **Export PDF tab**: click **Generate & download PDF** to build a single PDF of the whole gallery entirely in your browser (no server involved) — a title page (generation date + the gallery description), one section per day (with that day's description, if any), and its photos laid out **4 per page** in a 2×2 grid. Every day page has the date as its header; each photo includes its image (medium/large OneDrive thumbnail), effective caption, and a "View on map" link (if it has a GPS position), but no individual timestamp. Captions wrap below their photo, with longer captions continuing on labeled pages after the photo grid if needed. A status line shows progress ("Rendering photo N of M…") while it builds; if an individual photo's thumbnail can't be fetched, that photo's cell still renders its caption/metadata and an "(image unavailable)" note instead of failing the whole export.
 - Some "smart" punctuation from rich-text editors — most notably a non-breaking hyphen (e.g. in "Wi‑Fi" or a place name like "Ny‑Ålesund") — isn't supported by the PDF's built-in font and would otherwise render as garbled/overlapping text; these are automatically normalized to a plain ASCII hyphen in the PDF export.
 - Descriptions/captions containing literal HTML entities (e.g. `&quot;`, `&amp;`, `&#39;`) — which can happen if the text was authored or synced through a tool that HTML-escaped it — are automatically decoded (e.g. `&quot;bare&quot;` becomes `"bare"`) before being rendered in the PDF export.

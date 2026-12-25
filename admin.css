@@ -142,6 +142,10 @@
   border-radius: 50%;
   background: var(--accent);
 }
+.admin-hidden-badge {
+  color: var(--muted);
+  font-size: 0.75rem;
+}
 
 .admin-date-heading {
   padding: 0.5rem 0.75rem 0.3rem;

@@ -194,6 +194,25 @@ test('PDF repeats the day header on every photo page without individual timestam
   }
 });
 
+test('PDF export excludes hidden photos and videos', async () => {
+  const context = createContext([{ type: 'text', text: 'caption' }]);
+  context.window.jspdf = { jsPDF: PdfDocument };
+  context.items = [
+    { name: 'visible.jpg', description: 'caption' },
+    { name: 'hidden.jpg', description: 'caption' },
+    { name: 'hidden.mp4', description: 'caption' },
+  ];
+  vm.runInContext(`
+    photos = items;
+    centralizedData = { 'HIDDEN.JPG': { hidden: true }, 'hidden.mp4': { hidden: true } };
+    groupPhotosByDate = (list) => [{ key: 'unknown', label: 'Unknown date', items: list }];
+  `, context);
+  const progress = [];
+  const doc = await context.generateGalleryPdf((current, total) => progress.push([current, total]));
+  assert.deepEqual(progress, [[1, 1]]);
+  assert.equal(doc.pages.flat().filter((entry) => entry.text === '(image unavailable)').length, 1);
+});
+
 test('a caption longer than two lines stays with its photo when space permits', async () => {
   const caption = 'abcdefgh'.repeat(140);
   const context = createContext([{ type: 'text', text: caption }]);

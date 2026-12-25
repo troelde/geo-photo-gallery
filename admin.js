@@ -733,6 +733,12 @@ function flattenInlineTokens(tokens, bold = false, italic = false) {
   for (const t of tokens || []) {
     switch (t.type) {
       case 'text':
+        if (t.tokens?.length) {
+          runs.push(...flattenInlineTokens(t.tokens, bold, italic));
+        } else {
+          runs.push({ type: 'text', text: t.text, bold, italic });
+        }
+        break;
       case 'escape':
         runs.push({ type: 'text', text: t.text, bold, italic });
         break;
@@ -761,6 +767,14 @@ function flattenInlineTokens(tokens, bold = false, italic = false) {
         runs.push({ type: 'image', src: t.href, alt: t.text });
         break;
       case 'br':
+        runs.push({ type: 'break' });
+        break;
+      case 'list':
+        t.items.forEach((item, index) => {
+          runs.push({ type: 'break' });
+          runs.push({ type: 'text', text: t.ordered ? `${t.start + index}. ` : '• ', bold, italic });
+          runs.push(...flattenInlineTokens(item.tokens, bold, italic));
+        });
         runs.push({ type: 'break' });
         break;
       default:
@@ -826,6 +840,118 @@ function sanitizeForPdf(text) {
     .replace(/[\u2010\u2011\u2012\u2015]/g, '-')
     .replace(/[\u200B\u200C\u200D\uFEFF]/g, '')
     .replace(/\u00A0/g, ' ');
+}
+
+function layoutPdfCaption(doc, description, maxWidth) {
+  let runs;
+  if (typeof marked === 'undefined' || typeof marked.lexer !== 'function') {
+    console.warn('Markdown parser unavailable; PDF captions will not contain clickable links.');
+    runs = [{ type: 'text', text: markdownToPlainText(description) }];
+  } else {
+    runs = marked.lexer(description).flatMap((block) =>
+      block.type === 'space'
+        ? [{ type: 'break' }]
+        : flattenInlineTokens([block])
+    );
+  }
+
+  const fontName = doc.getFont().fontName;
+  const lines = [[]];
+  let lineWidth = 0;
+  let pendingSpace = false;
+  doc.setFontSize(9);
+
+  const setStyle = (run) => {
+    const style = run.bold && run.italic ? 'bolditalic' : run.bold ? 'bold' : run.italic ? 'italic' : 'normal';
+    doc.setFont(fontName, style);
+  };
+  const append = (text, run) => {
+    if (!text) return;
+    setStyle(run);
+    lines[lines.length - 1].push({ text, bold: run.bold, italic: run.italic, href: run.href });
+    lineWidth += doc.getTextWidth(text);
+  };
+  const nextLine = () => {
+    lines.push([]);
+    lineWidth = 0;
+  };
+
+  for (const run of runs) {
+    if (run.type === 'break') {
+      if (lineWidth) nextLine();
+      pendingSpace = false;
+      continue;
+    }
+    const text = run.type === 'image' ? run.alt : run.text;
+    if (!text) continue;
+    for (const match of sanitizeForPdf(text).matchAll(/(\n(?=[ \t]*•(?:\s|$)))|\s+|\S+/g)) {
+      const part = match[0];
+      if (match[1]) {
+        if (lineWidth) nextLine();
+        pendingSpace = false;
+        continue;
+      }
+      if (/^\s+$/.test(part)) {
+        pendingSpace = true;
+        continue;
+      }
+      setStyle(run);
+      const spaceWidth = pendingSpace && lineWidth ? doc.getTextWidth(' ') : 0;
+      if (lineWidth && lineWidth + spaceWidth + doc.getTextWidth(part) > maxWidth) {
+        nextLine();
+      } else if (spaceWidth) {
+        append(' ', run);
+      }
+      pendingSpace = false;
+      let chunk = '';
+      for (const char of part) {
+        setStyle(run);
+        if (lineWidth + doc.getTextWidth(chunk + char) > maxWidth && (lineWidth || chunk)) {
+          append(chunk, run);
+          chunk = '';
+          nextLine();
+        }
+        chunk += char;
+      }
+      append(chunk, run);
+    }
+  }
+
+  if (lines.length > 1 && !lines[lines.length - 1].length) lines.pop();
+  doc.setFont(fontName, 'normal');
+  return lines;
+}
+
+function drawPdfCaption(doc, lines, x, y) {
+  const fontName = doc.getFont().fontName;
+  doc.setFontSize(9);
+  for (const line of lines) {
+    let textX = x;
+    for (const run of line) {
+      const style = run.bold && run.italic ? 'bolditalic' : run.bold ? 'bold' : run.italic ? 'italic' : 'normal';
+      doc.setFont(fontName, style);
+      let linkUrl = null;
+      if (run.href) {
+        try {
+          const url = new URL(run.href, window.location.href);
+          if (['http:', 'https:', 'mailto:'].includes(url.protocol)) linkUrl = url.href;
+        } catch {
+          console.warn('Invalid URL in PDF caption:', run.href);
+        }
+      }
+      if (linkUrl) {
+        doc.setTextColor(40, 90, 200);
+        doc.textWithLink(run.text, textX, y, { url: linkUrl });
+        doc.setTextColor(0);
+      } else {
+        doc.text(run.text, textX, y);
+      }
+      textX += doc.getTextWidth(run.text);
+    }
+    y += 11;
+  }
+  doc.setFont(fontName, 'normal');
+  return y;
 }
 
 /** Matches a OneDrive/SharePoint "Anyone with the link" share URL
@@ -920,8 +1046,8 @@ function imageFormatFromDataUrl(dataUrl) {
  *  clickable links, and embedded images all preserved) -> per
  *  date-group section heading + day description (same rich
  *  rendering) -> photos laid out 4-per-page in a 2x2 grid (image,
- *  caption, taken date, and
- *  a "View on map" link, each truncated to fit its compact cell) ->
+ *  caption, and a "View on map" link, with continuation pages for
+ *  descriptions that do not fit their cells) ->
  *  page numbers added in a final pass. Calls
  *  onProgress(current, total) before rendering each photo's cell so
  *  the caller can show progress. A photo whose thumbnail fails to
@@ -940,6 +1066,23 @@ async function generateGalleryPdf(onProgress) {
   const margin = 40;
   const contentWidth = pageWidth - margin * 2;
   let y = margin;
+  let currentDayLabel = null;
+
+  function addContentPage() {
+    doc.addPage();
+    y = margin;
+    if (currentDayLabel) {
+      const { fontName, fontStyle } = doc.getFont();
+      const fontSize = doc.getFontSize();
+      doc.setFont(fontName, 'normal');
+      doc.setFontSize(16);
+      doc.setTextColor(0);
+      doc.text(currentDayLabel, margin, y);
+      doc.setFont(fontName, fontStyle);
+      doc.setFontSize(fontSize);
+      y += 24;
+    }
+  }
 
   function addWrappedText(text, fontSize) {
     if (!text) return;
@@ -948,8 +1091,7 @@ async function generateGalleryPdf(onProgress) {
     const lines = doc.splitTextToSize(sanitizeForPdf(text), contentWidth);
     lines.forEach((line) => {
       if (y > pageHeight - margin) {
-        doc.addPage();
-        y = margin;
+        addContentPage();
       }
       doc.text(line, margin, y);
       y += fontSize * 1.3;
@@ -963,8 +1105,7 @@ async function generateGalleryPdf(onProgress) {
    *  headings/paragraph lines/images never get cut off mid-block. */
   function ensureSpace(neededHeight) {
     if (y + neededHeight > pageHeight - margin) {
-      doc.addPage();
-      y = margin;
+      addContentPage();
     }
   }
 
@@ -987,23 +1128,32 @@ async function generateGalleryPdf(onProgress) {
     })();
 
     const words = [];
-    if (bulletPrefix) words.push({ type: 'text', text: bulletPrefix, bold: false, italic: false });
-    for (const run of runs) {
+    const allRuns = bulletPrefix ? [{ type: 'text', text: bulletPrefix }, ...runs] : runs;
+    for (const run of allRuns) {
       if (run.type === 'image' || run.type === 'break') {
         words.push(run);
         continue;
       }
-      for (const part of sanitizeForPdf(run.text).split(/\s+/)) {
-        if (part) words.push({ type: 'text', text: part, bold: run.bold, italic: run.italic, href: run.href });
+      for (const match of sanitizeForPdf(run.text).matchAll(/(\n(?=[ \t]*•(?:\s|$)))|\s+|\S+/g)) {
+        const part = match[0];
+        if (match[1]) words.push({ type: 'break' });
+        else if (/^\s+$/.test(part)) words.push({ type: 'space' });
+        else words.push({ type: 'text', text: part, bold: run.bold, italic: run.italic, href: run.href });
       }
     }
 
     let x = margin;
+    let pendingSpace = false;
     ensureSpace(lineHeight);
 
     for (const word of words) {
+      if (word.type === 'space') {
+        pendingSpace = true;
+        continue;
+      }
       if (word.type === 'image') {
         x = margin;
+        pendingSpace = false;
         y += 4;
         try {
           const dataUrl = await fetchImageAsDataUrl(word.src);
@@ -1040,6 +1190,7 @@ async function generateGalleryPdf(onProgress) {
       }
       if (word.type === 'break') {
         x = margin;
+        pendingSpace = false;
         y += lineHeight;
         ensureSpace(lineHeight);
         continue;
@@ -1049,12 +1200,16 @@ async function generateGalleryPdf(onProgress) {
       doc.setFont(defaultFontName, style);
       doc.setFontSize(fontSize);
       const wordWidth = doc.getTextWidth(word.text);
+      const gap = pendingSpace && x !== margin ? spaceWidth : 0;
 
-      if (x !== margin && x + wordWidth > margin + contentWidth) {
+      if (x !== margin && x + gap + wordWidth > margin + contentWidth) {
         x = margin;
         y += lineHeight;
         ensureSpace(lineHeight);
+      } else {
+        x += gap;
       }
+      pendingSpace = false;
 
       if (word.href) {
         doc.setTextColor(40, 90, 200);
@@ -1063,7 +1218,7 @@ async function generateGalleryPdf(onProgress) {
       } else {
         doc.text(word.text, x, y);
       }
-      x += wordWidth + spaceWidth;
+      x += wordWidth;
     }
     doc.setFont(defaultFontName, 'normal');
     y += lineHeight;
@@ -1143,140 +1298,125 @@ async function generateGalleryPdf(onProgress) {
 
   // Photos are laid out 4-per-page in a 2x2 grid (one row of 2, then
   // another row of 2), each cell holding a scaled-to-fit image plus a
-  // compact single-line-per-field caption/date/GPS block below it.
+  // compact caption and GPS-link block below it.
   const gridCols = 2;
   const gridRows = 2;
   const cellGapX = 18;
   const cellGapY = 24;
   const cellWidth = (contentWidth - cellGapX * (gridCols - 1)) / gridCols;
-  const gridTop = margin;
+  const gridTop = margin + 24;
   const gridBottom = pageHeight - margin;
   const cellHeight = (gridBottom - gridTop - cellGapY * (gridRows - 1)) / gridRows;
-  const textBlockHeight = 62; // reserved for caption (up to 2 wrapped lines) + date/GPS-link lines
-  const imageMaxHeight = cellHeight - textBlockHeight - 6;
-
-  /** Truncates text to a single line that fits maxWidth at the given
-   *  font size, appending an ellipsis if it had to be cut short --
-   *  used for the compact per-cell date/GPS fields, which are rarely
-   *  long enough to need more than one line. */
-  function truncateLine(text, fontSize, maxWidth) {
-    doc.setFontSize(fontSize);
-    const lines = doc.splitTextToSize(sanitizeForPdf(text), maxWidth);
-    if (lines.length <= 1) return lines[0] || '';
-    let line = lines[0];
-    while (line.length > 1 && doc.getTextWidth(line + '…') > maxWidth) {
-      line = line.slice(0, -1);
-    }
-    return line.replace(/\s+$/, '') + '…';
-  }
-
-  /** Word-wraps text to at most maxLines lines that fit maxWidth at
-   *  the given font size (rather than clipping/truncating to a single
-   *  line) -- used for the caption field, which can otherwise be long
-   *  enough to lose meaningful content when cut short. If it still
-   *  doesn't fit in maxLines, the last line is truncated with an
-   *  ellipsis as a last resort. */
-  function wrapLines(text, fontSize, maxWidth, maxLines) {
-    doc.setFontSize(fontSize);
-    const lines = doc.splitTextToSize(sanitizeForPdf(text), maxWidth);
-    if (lines.length <= maxLines) return lines;
-    const kept = lines.slice(0, maxLines);
-    let last = kept[maxLines - 1];
-    while (last.length > 1 && doc.getTextWidth(last + '…') > maxWidth) {
-      last = last.slice(0, -1);
-    }
-    kept[maxLines - 1] = last.replace(/\s+$/, '') + '…';
-    return kept;
-  }
+  const maxInlineLines = Math.max(1, Math.floor((cellHeight - 80 - 12 - 11 - 11 - 6) / 11));
 
   const groups = groupPhotosByDate(photos);
   const totalPhotos = photos.length;
   let photoIndex = 0;
 
   for (const group of groups) {
-    doc.addPage();
-    y = margin;
-    doc.setFontSize(16);
-    doc.text(group.label, margin, y);
-    y += 24;
+    currentDayLabel = group.label;
+    addContentPage();
 
     const dayText = group.key !== 'unknown' ? dayDescriptionTexts[group.key] : null;
     await renderMarkdown(dayText, 11);
 
-    let cellIndex = 0;
-    for (const photo of group.items) {
-      photoIndex++;
-      if (onProgress) onProgress(photoIndex, totalPhotos);
+    for (let pageStart = 0; pageStart < group.items.length; pageStart += gridCols * gridRows) {
+      const pageItems = group.items.slice(pageStart, pageStart + gridCols * gridRows).map((photo) => {
+        const description = effectiveDescription(photo);
+        return {
+          photo,
+          lines: description ? layoutPdfCaption(doc, description, cellWidth) : [],
+          position: effectivePosition(photo),
+        };
+      });
+      const rowLayouts = Array.from({ length: gridRows }, (_, row) => {
+        const rowItems = pageItems.slice(row * gridCols, (row + 1) * gridCols);
+        const lineCount = Math.min(maxInlineLines, Math.max(0, ...rowItems.map((item) => item.lines.length)));
+        const hasOverflow = rowItems.some((item) => item.lines.length > lineCount);
+        const textHeight = Math.max(51, 12 + lineCount * 11 + (hasOverflow ? 11 : 0) + 11 + 6);
+        return { lineCount, imageHeight: cellHeight - textHeight };
+      });
+      const continuations = [];
+      addContentPage();
 
-      if (cellIndex === 0) doc.addPage();
-      const row = Math.floor(cellIndex / gridCols);
-      const col = cellIndex % gridCols;
-      const cellX = margin + col * (cellWidth + cellGapX);
-      const cellY = gridTop + row * (cellHeight + cellGapY);
-      cellIndex = (cellIndex + 1) % (gridCols * gridRows);
+      for (let cellIndex = 0; cellIndex < pageItems.length; cellIndex++) {
+        const { photo, lines, position } = pageItems[cellIndex];
+        photoIndex++;
+        if (onProgress) onProgress(photoIndex, totalPhotos);
 
-      const thumbUrl =
-        photo.thumbnails?.[0]?.large?.url || photo.thumbnails?.[0]?.medium?.url || '';
-      let imageDrawn = false;
-      if (thumbUrl) {
-        try {
-          const dataUrl = await fetchImageAsDataUrl(thumbUrl);
-          const dims = await getImageDimensions(dataUrl);
-          const { width, height } = fitDimensions(
-            dims.width,
-            dims.height,
-            cellWidth,
-            imageMaxHeight
-          );
-          doc.addImage(
-            dataUrl,
-            imageFormatFromDataUrl(dataUrl),
-            cellX + (cellWidth - width) / 2,
-            cellY + (imageMaxHeight - height) / 2,
-            width,
-            height
-          );
-          imageDrawn = true;
-        } catch {
-          // Fall through -- render the caption block without the
-          // image rather than aborting the whole export.
+        const row = Math.floor(cellIndex / gridCols);
+        const col = cellIndex % gridCols;
+        const cellX = margin + col * (cellWidth + cellGapX);
+        const cellY = gridTop + row * (cellHeight + cellGapY);
+        const { lineCount, imageHeight } = rowLayouts[row];
+
+        const thumbUrl =
+          photo.thumbnails?.[0]?.large?.url || photo.thumbnails?.[0]?.medium?.url || '';
+        let imageDrawn = false;
+        if (thumbUrl) {
+          try {
+            const dataUrl = await fetchImageAsDataUrl(thumbUrl);
+            const dims = await getImageDimensions(dataUrl);
+            const { width, height } = fitDimensions(
+              dims.width,
+              dims.height,
+              cellWidth,
+              imageHeight
+            );
+            doc.addImage(
+              dataUrl,
+              imageFormatFromDataUrl(dataUrl),
+              cellX + (cellWidth - width) / 2,
+              cellY + (imageHeight - height) / 2,
+              width,
+              height
+            );
+            imageDrawn = true;
+          } catch {
+            // Fall through -- render the caption block without the
+            // image rather than aborting the whole export.
+          }
         }
-      }
-      if (!imageDrawn) {
-        doc.setFontSize(9);
-        doc.setTextColor(150);
-        doc.text('(image unavailable)', cellX, cellY + imageMaxHeight / 2);
-        doc.setTextColor(0);
-      }
+        if (!imageDrawn) {
+          doc.setFontSize(9);
+          doc.setTextColor(150);
+          doc.text('(image unavailable)', cellX, cellY + imageHeight / 2);
+          doc.setTextColor(0);
+        }
 
-      let textY = cellY + imageMaxHeight + 12;
+        let textY = cellY + imageHeight + 12;
 
-      const desc = effectiveDescription(photo);
-      if (desc) {
-        doc.setFontSize(9);
-        doc.setTextColor(0);
-        for (const line of wrapLines(desc, 9, cellWidth, 2)) {
-          doc.text(line, cellX, textY);
+        if (lines.length) {
+          doc.setTextColor(0);
+          textY = drawPdfCaption(doc, lines.slice(0, lineCount), cellX, textY);
+        }
+        if (lines.length > lineCount) {
+          doc.setFontSize(8);
+          doc.text('(description continued after this page)', cellX, textY);
           textY += 11;
+          continuations.push({ photo, lines: lines.slice(lineCount) });
+        }
+
+        if (position) {
+          doc.setFontSize(8);
+          doc.setTextColor(40, 90, 200);
+          doc.textWithLink('View on map', cellX, textY, {
+            url: `https://www.google.com/maps?q=${position.latitude},${position.longitude}`,
+          });
+          doc.setTextColor(0);
         }
       }
 
-      const taken = effectiveTakenDate(photo);
-      if (taken && !isNaN(taken)) {
-        doc.setFontSize(8);
-        doc.setTextColor(0);
-        doc.text(truncateLine('Taken: ' + taken.toLocaleString(), 8, cellWidth), cellX, textY);
-        textY += 11;
-      }
-
-      const pos = effectivePosition(photo);
-      if (pos) {
-        doc.setFontSize(8);
-        doc.setTextColor(40, 90, 200);
-        doc.textWithLink('View on map', cellX, textY, {
-          url: `https://www.google.com/maps?q=${pos.latitude},${pos.longitude}`,
-        });
-        doc.setTextColor(0);
+      for (const continuation of continuations) {
+        let offset = 0;
+        while (offset < continuation.lines.length) {
+          addContentPage();
+          addWrappedText(`${continuation.photo.name} (description continued)`, 10);
+          const availableLines = Math.floor((pageHeight - margin - y) / 11);
+          const nextLines = continuation.lines.slice(offset, offset + availableLines);
+          y = drawPdfCaption(doc, nextLines, margin, y);
+          offset += nextLines.length;
+        }
       }
     }
   }

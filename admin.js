@@ -38,7 +38,7 @@ let homeAccountId = null;
 let pendingAccessToken = null;
 let lastAccessToken = null;
 
-let photos = []; // image items from the configured album or shared folder
+let photos = []; // image items from the configured album
 let sharedFolderItems = []; // items in the shared folder
 let selectedPhoto = null;
 
@@ -148,18 +148,22 @@ function getRootRef(rootItems = sharedFolderItems) {
   return driveId && rootId ? { driveId, rootId } : null;
 }
 
-/** Reads the optional photo album link from gallery.yaml. */
+/** Reads the required photo album link from the shared folder's gallery.yaml. */
 async function fetchPhotoAlbumShareUrl(rootItems, token) {
-  if (!token) return null;
+  if (!token) throw new Error('Sign in to read gallery.yaml.');
   const root = getRootRef(rootItems);
-  if (!root) return null;
+  if (!root) {
+    throw new Error('Cannot locate gallery.yaml in the shared folder. Add the file to the folder root.');
+  }
 
   const url =
     `${GRAPH_API}/drives/${root.driveId}/items/${root.rootId}:/gallery.yaml:/content`;
   const resp = await fetch(url, {
     headers: { Authorization: 'Bearer ' + token },
   });
-  if (resp.status === 404) return null;
+  if (resp.status === 404) {
+    throw new Error('gallery.yaml is required in the shared folder root.');
+  }
   if (!resp.ok) {
     throw new Error(`Could not read gallery.yaml (HTTP ${resp.status}).`);
   }
@@ -169,9 +173,8 @@ async function fetchPhotoAlbumShareUrl(rootItems, token) {
 
   const data = jsyaml.load(await resp.text());
   const shareUrl = data?.photoAlbum?.shareURL;
-  if (shareUrl == null || shareUrl === '') return null;
-  if (typeof shareUrl !== 'string') {
-    throw new Error('gallery.yaml must set photoAlbum.shareURL to a URL.');
+  if (typeof shareUrl !== 'string' || !shareUrl.trim()) {
+    throw new Error('gallery.yaml must set photoAlbum.shareURL to an album URL.');
   }
 
   let parsedUrl;
@@ -2060,9 +2063,7 @@ async function loadAdminData() {
 
     sharedFolderItems = rootResult.items;
     const photoAlbumShareUrl = await fetchPhotoAlbumShareUrl(sharedFolderItems, token);
-    const photoResult = photoAlbumShareUrl
-      ? await fetchFolderChildren(token, photoAlbumShareUrl)
-      : rootResult;
+    const photoResult = await fetchFolderChildren(token, photoAlbumShareUrl);
     if (!photoResult.ok) {
       showError(
         `Could not load photos from the configured album (HTTP ${photoResult.status}). ` +
@@ -2081,11 +2082,7 @@ async function loadAdminData() {
     );
 
     if (!photos.length) {
-      showError(
-        photoAlbumShareUrl
-          ? 'No photos or MP4 videos found in the configured photo album.'
-          : 'No photos or MP4 videos found in the shared folder.'
-      );
+      showError('No photos or MP4 videos found in the configured photo album.');
       return;
     }
 

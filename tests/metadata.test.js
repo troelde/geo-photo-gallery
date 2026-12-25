@@ -74,9 +74,106 @@ for (const filename of ['app.js', 'admin.js']) {
     assert.ok(requests.every((url) => !url.includes('/metadata/')));
   });
 
-  test(`${filename} treats a missing root gallery.yaml as an unconfigured album`, async () => {
+  test(`${filename} reports a missing root gallery.yaml`, async () => {
     const context = loadFunctions(filename, async () => response('', 404));
-    assert.equal(await context.fetchPhotoAlbumShareUrl(files, 'token'), null);
+    await assert.rejects(context.fetchPhotoAlbumShareUrl(files, 'token'), /gallery\.yaml is required/);
+  });
+
+  test(`${filename} rejects missing album URLs and empty folders`, async () => {
+    const context = loadFunctions(filename, async () => response('{"photoAlbum":{}}'));
+    await assert.rejects(context.fetchPhotoAlbumShareUrl(files, 'token'), /photoAlbum\.shareURL/);
+    await assert.rejects(context.fetchPhotoAlbumShareUrl([], 'token'), /Cannot locate gallery\.yaml/);
+  });
+
+  test(`${filename} rejects invalid album URLs`, async () => {
+    for (const url of ['', '   ', 'http://example.com/', 'not a URL']) {
+      const context = loadFunctions(filename, async () => response(JSON.stringify({
+        photoAlbum: { shareURL: url },
+      })));
+      await assert.rejects(context.fetchPhotoAlbumShareUrl(files, 'token'), /gallery\.yaml/);
+    }
+  });
+}
+
+function loadForGalleryFlow(filename, galleryFile) {
+  const source = fs.readFileSync(path.join(root, filename), 'utf8');
+  const end = source.search(/\/\/ ---- Event [Ww]iring/);
+  assert.ok(end > 0);
+  const nodes = new Map();
+  const context = vm.createContext({
+    CONFIG: { clientId: 'test', shareUrl: 'https://1drv.ms/f/folder' },
+    window: { location: { origin: 'http://localhost', pathname: '/', search: '' } },
+    document: {
+      getElementById: (id) => {
+        if (!nodes.has(id)) nodes.set(id, { addEventListener() {} });
+        return nodes.get(id);
+      },
+    },
+    URL,
+    URLSearchParams,
+    btoa: (text) => Buffer.from(text).toString('base64'),
+    jsyaml: { load: JSON.parse },
+    fetch: async () => galleryFile,
+    testErrors: [],
+    testCalls: [],
+    testResult: [],
+    testFiles: files,
+    testAlbumUrl: albumUrl,
+  });
+  vm.runInContext(source.slice(0, end), context);
+  vm.runInContext(`
+    username = 'test';
+    getTokenRedirect = async () => 'token';
+    showError = (message) => testErrors.push(message);
+    clearError = () => {};
+    showLoading = () => {};
+    fetchCentralizedMetadata = async () => ({});
+    ${filename === 'app.js' ? `
+      fetchShareChildren = async (token, url) => {
+        testCalls.push(url);
+        return { ok: true, items: url === CONFIG.shareUrl
+          ? [...testFiles, { name: 'folder.jpg', file: { mimeType: 'image/jpeg' } }]
+          : [{ name: 'album.jpg', file: { mimeType: 'image/jpeg' } }] };
+      };
+      fetchDescriptions = async () => ({ global: null, byDate: new Map() });
+      renderGallery = (items) => testResult.push(...items.map((item) => item.name));
+      plotPhotosOnMap = () => {};
+      renderGalleryDescription = () => {};
+    ` : `
+      fetchFolderChildren = async (token, url) => {
+        testCalls.push(url);
+        return { ok: true, items: url === CONFIG.shareUrl
+          ? [...testFiles, { name: 'folder.jpg', file: { mimeType: 'image/jpeg' } }]
+          : [{ name: 'album.jpg', file: { mimeType: 'image/jpeg' } }] };
+      };
+      fetchGalleryDescription = async () => '';
+      fetchDayDescriptions = async () => new Map();
+      computeDayDescriptionDates = () => [];
+      renderDescriptionPreview = () => {};
+      renderDayDescriptionList = () => {};
+      switchTab = () => {};
+      renderPhotoList = () => testResult.push(...photos.map((item) => item.name));
+    `}
+  `, context);
+  return context;
+}
+
+for (const filename of ['app.js', 'admin.js']) {
+  test(`${filename} uses only album media and reports missing album configuration`, async () => {
+    const loadName = filename === 'app.js' ? 'loadPhotos' : 'loadAdminData';
+    const missing = loadForGalleryFlow(filename, response('', 404));
+    await missing[loadName]();
+    assert.match(missing.testErrors[0], /gallery\.yaml is required/);
+    assert.equal(missing.testCalls.length, 1);
+    assert.deepEqual(missing.testResult, []);
+
+    const configured = loadForGalleryFlow(filename, response(JSON.stringify({
+      photoAlbum: { shareURL: albumUrl },
+    })));
+    await configured[loadName]();
+    assert.deepEqual(configured.testErrors, []);
+    assert.deepEqual(configured.testCalls, ['https://1drv.ms/f/folder', albumUrl]);
+    assert.deepEqual(configured.testResult, ['album.jpg']);
   });
 }
 

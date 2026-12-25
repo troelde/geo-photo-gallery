@@ -1,6 +1,6 @@
 # Geo Photo Gallery
 
-A static, client-side-only web app that displays photos and MP4 videos from a shared OneDrive folder or configured photo album as a date-grouped gallery and an interactive GPS map (media thumbnails plotted on OpenStreetMap / OpenTopoMap / satellite imagery).
+A static, client-side-only web app that displays photos and MP4 videos from a shared OneDrive album as a date-grouped gallery and an interactive GPS map (media thumbnails plotted on OpenStreetMap / OpenTopoMap / satellite imagery). A separate shared OneDrive folder holds the gallery configuration and metadata.
 
 **Live demo:** https://troelde.github.io/geo-photo-gallery/
 
@@ -8,11 +8,18 @@ A static, client-side-only web app that displays photos and MP4 videos from a sh
 
 ## Quick Start
 
-### 1 — Share your OneDrive folder
+### 1 — Share a OneDrive album and metadata folder
 
-1. Open OneDrive → right-click your photos folder → **Share**
-2. Set link type to **"Anyone with the link can view"**
-3. Copy the share URL (looks like `https://1drv.ms/f/...`)
+1. In OneDrive, share the photo album containing your photos and videos. Copy its album share URL (looks like `https://1drv.ms/a/...`).
+2. Share a folder for your gallery metadata with **"Anyone with the link can view"**. Copy its folder share URL (looks like `https://1drv.ms/f/...`).
+3. In the root of that folder, create `gallery.yaml` containing your album share URL:
+
+   ```yaml
+   photoAlbum:
+     shareURL: https://1drv.ms/a/...YOUR_ALBUM_LINK
+   ```
+
+The folder URL identifies the gallery; the album URL in `gallery.yaml` identifies its photos and videos. The signed-in account must be able to access both shares.
 
 ### 2 — Register a free Azure App (~5 minutes)
 
@@ -29,7 +36,7 @@ Microsoft Graph requires a signed-in user to read a share — even "Anyone with 
 
 ```js
 const CONFIG = {
-  shareUrl: 'https://1drv.ms/f/...YOUR_ACTUAL_LINK',
+  shareUrl: 'https://1drv.ms/f/...YOUR_FOLDER_LINK',
   clientId: 'xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx',
   map: {
     defaultCenter: [20, 0],
@@ -98,16 +105,16 @@ Both support standard Markdown (headings, bold/italic, links, lists, etc.), rend
 
 You can hand-edit `description.md` and `YYYYMMDD-description.md` directly in OneDrive, or edit (and create missing per-day files) from the **Admin App**'s "Gallery Description" and "Day Descriptions" tabs (see below).
 
-### Using a OneDrive photo album
+### OneDrive photo album
 
-The app's `shareUrl` (or `?shareUrl=` override) should point to the ordinary OneDrive folder containing the metadata files. To use a OneDrive photo album as the gallery's photo source, add `gallery.yaml` directly to that folder:
+The app's `shareUrl` (or `?shareUrl=` override) points to the OneDrive folder containing the metadata files. Its required `gallery.yaml` file points to the album:
 
 ```yaml
 photoAlbum:
   shareURL: https://1drv.ms/a/...
 ```
 
-The app reads the album link from this file and loads photos and MP4 videos from the album, while continuing to read `photos.yaml` and the description files from the shared folder. The album must be shared with a link the signed-in account can access. If `gallery.yaml` is absent or has no `photoAlbum.shareURL`, the app falls back to displaying images and MP4 videos directly in the shared folder for backward compatibility.
+The app loads photos and MP4 videos from the album and reads `photos.yaml` and the description files from the shared folder. The album must be shared with a link the signed-in account can access. A missing `gallery.yaml` or album URL is reported as an error.
 
 Existing galleries that keep metadata in a `metadata` subfolder must move those files into the shared folder root. The app does not read the old subfolder.
 

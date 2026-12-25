@@ -74,7 +74,7 @@ Sign-in uses [MSAL.js](https://github.com/AzureAD/microsoft-authentication-libra
 | Date-grouped gallery | Photos grouped by day taken, sorted chronologically (oldest first); undated photos last |
 | Lightbox | Click any photo for a full-resolution view, fetched on demand from Microsoft Graph, with prev/next navigation |
 | Jump to map | Photos with GPS data show a "📍 View on map" button in the lightbox that switches to the Map tab centered on that photo's pin |
-| Photo descriptions | OneDrive file descriptions are shown as an overlay caption in the lightbox and as a hover tooltip in the gallery grid |
+| Photo and video descriptions | Descriptions support Markdown in the lightbox and gallery hover tooltips; tooltip links are shown as text |
 | Gallery & per-day descriptions | Optional Markdown files in the shared folder are rendered above the gallery and/or under each date heading (see below) |
 | Map view | GPS-tagged photos plotted as thumbnail pins, with a layer switcher for Topographic (OpenTopoMap), Streets (OSM), and Satellite (Esri) |
 | No-GPS handling | A legend shows how many photos lack GPS data; those are still browsable in the Gallery |

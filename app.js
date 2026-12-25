@@ -400,6 +400,43 @@ function markdownLinkRenderer() {
   return renderer;
 }
 
+function renderMediaDescription(element, description, { allowLinks = true } = {}) {
+  element.hidden = !description;
+  if (!description) {
+    element.textContent = '';
+    return;
+  }
+  if (typeof marked === 'undefined') {
+    console.warn('Markdown parser unavailable; displaying the media description as plain text.');
+    element.textContent = description;
+    return;
+  }
+
+  const renderer = markdownLinkRenderer();
+  const renderLink = renderer.link.bind(renderer);
+  const renderImage = renderer.image.bind(renderer);
+  const safeUrl = (href, protocols) => {
+    try {
+      const url = new URL(href, window.location.href);
+      return protocols.includes(url.protocol) ? url.href : null;
+    } catch {
+      return null;
+    }
+  };
+  renderer.html = (html) => escapeHtml(html);
+  renderer.link = (href, title, text) => {
+    if (!allowLinks) return text;
+    const url = safeUrl(href, ['http:', 'https:', 'mailto:']);
+    return url ? renderLink(url, title, text) : text;
+  };
+  renderer.image = (href, title, text) => {
+    if (!allowLinks) return escapeHtml(text);
+    const url = safeUrl(href, ['http:', 'https:']);
+    return url ? renderImage(url, title, text) : escapeHtml(text);
+  };
+  element.innerHTML = marked.parse(description, { renderer });
+}
+
 // ---- MSAL Auth ------------------------------------------------
 // Pattern adapted from ms-identity-javascript-v2/app/authRedirect.js
 
@@ -612,9 +649,17 @@ function renderGallery(items, dateDescriptions = new Map(), centralizedData = {}
       card.className = 'photo-card';
       card.setAttribute('role', 'button');
       card.setAttribute('tabindex', '0');
-      card.setAttribute('aria-label', hint);
-      card.title = hint;
       card.innerHTML = `<img src="${thumb}" alt="${escapeHtml(item.name)}" loading="lazy" />`;
+      const tooltip = document.createElement('div');
+      tooltip.className = 'photo-tooltip markdown-body';
+      tooltip.setAttribute('aria-hidden', 'true');
+      if (item.description) {
+        renderMediaDescription(tooltip, hint, { allowLinks: false });
+      } else {
+        tooltip.textContent = hint;
+      }
+      card.setAttribute('aria-label', tooltip.textContent);
+      card.appendChild(tooltip);
       if (isMp4Item(item)) {
         card.classList.add('video-card');
         const badge = document.createElement('span');
@@ -692,12 +737,7 @@ function showLightboxItem(item) {
     img.alt = item.name;
   }
 
-  if (item.description) {
-    descriptionEl.textContent = item.description;
-    descriptionEl.hidden = false;
-  } else {
-    descriptionEl.hidden = true;
-  }
+  renderMediaDescription(descriptionEl, item.description);
 
   const loc = item.location;
   const date = item.photo?.takenDateTime

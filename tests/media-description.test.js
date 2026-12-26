@@ -82,3 +82,48 @@ test('descriptions remain visible as text if the Markdown parser is unavailable'
   assert.equal(element.hidden, false);
   assert.equal(element.textContent, '**caption**');
 });
+
+test('gallery omits tooltips for missing descriptions but keeps accessible filenames', () => {
+  const source = fs.readFileSync(path.join(__dirname, '..', 'app.js'), 'utf8');
+  const end = source.indexOf('// ---- Event Wiring');
+  assert.ok(end > 0);
+  const makeElement = () => ({
+    children: [],
+    attributes: {},
+    classList: { add() {} },
+    appendChild(child) { this.children.push(child); },
+    setAttribute(name, value) { this.attributes[name] = value; },
+    addEventListener() {},
+    set innerHTML(value) { this.textContent = value; },
+  });
+  const grid = makeElement();
+  const count = makeElement();
+  const context = vm.createContext({
+    CONFIG: { clientId: 'test' },
+    window: { location: { origin: 'https://gallery.example', pathname: '/', href: 'https://gallery.example/' } },
+    document: {
+      getElementById: (id) => id === 'photo-grid' ? grid : count,
+      createElement: makeElement,
+    },
+    URL,
+    console,
+    marked: { Renderer, parse: (text) => text },
+  });
+  vm.runInContext(source.slice(0, end), context);
+  vm.runInContext("groupItemsByDate = (items) => [{ label: 'Day', items }]", context);
+  const items = [
+    { name: 'null.jpg', description: null },
+    { name: 'missing.jpg' },
+    { name: 'blank.jpg', description: '   ' },
+    { name: 'caption.jpg', description: 'Caption' },
+  ];
+  context.renderGallery(items);
+  const cards = grid.children[1].children;
+  for (let i = 0; i < 3; i++) {
+    assert.equal(cards[i].children.length, 0);
+    assert.equal(cards[i].attributes['aria-label'], items[i].name);
+  }
+  assert.equal(cards[3].children[0].className, 'photo-tooltip markdown-body');
+  assert.equal(cards[3].children[0].textContent, 'Caption');
+  assert.equal(cards[3].attributes['aria-label'], 'Caption');
+});

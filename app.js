@@ -646,22 +646,21 @@ function renderGallery(items, dateDescriptions = new Map(), centralizedData = {}
 
     group.items.forEach((item) => {
       const thumb = item.thumbnails?.[0]?.medium?.url ?? '';
-      const hint = item.description || item.name;
       const card = document.createElement('div');
       card.className = 'photo-card';
       card.setAttribute('role', 'button');
       card.setAttribute('tabindex', '0');
       card.innerHTML = `<img src="${thumb}" alt="${escapeHtml(item.name)}" loading="lazy" />`;
-      const tooltip = document.createElement('div');
-      tooltip.className = 'photo-tooltip markdown-body';
-      tooltip.setAttribute('aria-hidden', 'true');
-      if (item.description) {
-        renderMediaDescription(tooltip, hint, { allowLinks: false });
-      } else {
-        tooltip.textContent = hint;
+      let label = item.name;
+      if (typeof item.description === 'string' && item.description.trim()) {
+        const tooltip = document.createElement('div');
+        tooltip.className = 'photo-tooltip markdown-body';
+        tooltip.setAttribute('aria-hidden', 'true');
+        renderMediaDescription(tooltip, item.description, { allowLinks: false });
+        label = tooltip.textContent || item.name;
+        card.appendChild(tooltip);
       }
-      card.setAttribute('aria-label', tooltip.textContent);
-      card.appendChild(tooltip);
+      card.setAttribute('aria-label', label);
       if (isMp4Item(item)) {
         card.classList.add('video-card');
         const badge = document.createElement('span');

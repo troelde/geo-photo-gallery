@@ -74,23 +74,44 @@ for (const filename of ['app.js', 'admin.js']) {
     assert.ok(requests.every((url) => !url.includes('/metadata/')));
   });
 
-  test(`${filename} reports a missing root gallery.yaml`, async () => {
+  test(`${filename} handles a missing root gallery.yaml`, async () => {
     const context = loadFunctions(filename, async () => response('', 404));
-    await assert.rejects(context.fetchPhotoAlbumShareUrl(files, 'token'), /gallery\.yaml is required/);
+    if (filename === 'admin.js') {
+      assert.equal(await context.fetchPhotoAlbumShareUrl(files, 'token'), null);
+    } else {
+      await assert.rejects(context.fetchPhotoAlbumShareUrl(files, 'token'), /gallery\.yaml is required/);
+    }
   });
 
-  test(`${filename} rejects missing album URLs and empty folders`, async () => {
+  test(`${filename} handles missing album URLs and rejects an unknown folder`, async () => {
     const context = loadFunctions(filename, async () => response('{"photoAlbum":{}}'));
-    await assert.rejects(context.fetchPhotoAlbumShareUrl(files, 'token'), /photoAlbum\.shareURL/);
+    if (filename === 'admin.js') {
+      assert.equal(await context.fetchPhotoAlbumShareUrl(files, 'token'), null);
+    } else {
+      await assert.rejects(context.fetchPhotoAlbumShareUrl(files, 'token'), /photoAlbum\.shareURL/);
+    }
     await assert.rejects(context.fetchPhotoAlbumShareUrl([], 'token'), /Cannot locate gallery\.yaml/);
   });
 
   test(`${filename} rejects invalid album URLs`, async () => {
-    for (const url of ['', '   ', 'http://example.com/', 'not a URL']) {
+    for (const url of ['http://example.com/', 'not a URL']) {
       const context = loadFunctions(filename, async () => response(JSON.stringify({
         photoAlbum: { shareURL: url },
       })));
       await assert.rejects(context.fetchPhotoAlbumShareUrl(files, 'token'), /gallery\.yaml/);
+    }
+  });
+
+  test(`${filename} handles blank album URLs`, async () => {
+    for (const url of ['', '   ']) {
+      const context = loadFunctions(filename, async () => response(JSON.stringify({
+        photoAlbum: { shareURL: url },
+      })));
+      if (filename === 'admin.js') {
+        assert.equal(await context.fetchPhotoAlbumShareUrl(files, 'token'), null);
+      } else {
+        await assert.rejects(context.fetchPhotoAlbumShareUrl(files, 'token'), /photoAlbum\.shareURL/);
+      }
     }
   });
 
@@ -123,7 +144,7 @@ function loadForGalleryFlow(filename, galleryFile, metadata = {}, albumItems = [
     } },
     document: {
       getElementById: (id) => {
-        if (!nodes.has(id)) nodes.set(id, { addEventListener() {} });
+        if (!nodes.has(id)) nodes.set(id, { addEventListener() {}, focus() {} });
         return nodes.get(id);
       },
     },
@@ -298,7 +319,12 @@ for (const filename of ['app.js', 'admin.js']) {
     const loadName = filename === 'app.js' ? 'loadPhotos' : 'loadAdminData';
     const missing = loadForGalleryFlow(filename, response('', 404));
     await missing[loadName]();
-    assert.match(missing.testErrors[0], /gallery\.yaml is required/);
+    if (filename === 'admin.js') {
+      assert.deepEqual(missing.testErrors, []);
+      assert.equal(missing.document.getElementById('album-url-form').hidden, false);
+    } else {
+      assert.match(missing.testErrors[0], /gallery\.yaml is required/);
+    }
     assert.equal(missing.testCalls.length, 1);
     assert.deepEqual(missing.testResult, []);
 
@@ -311,6 +337,102 @@ for (const filename of ['app.js', 'admin.js']) {
     assert.deepEqual(configured.testResult, ['album.jpg']);
   });
 }
+
+test('admin creates or updates gallery.yaml without losing existing settings', async () => {
+  for (const existing of [null, { title: 'Trip', photoAlbum: { extra: 'keep' } }]) {
+    const requests = [];
+    const context = loadFunctions('admin.js', async (url, options) => {
+      requests.push({ url, ...options });
+      if (!options.method) return existing ? response(JSON.stringify(existing)) : response('', 404);
+      return response('');
+    });
+    await context.savePhotoAlbumShareUrl(files, 'token', albumUrl);
+    assert.deepEqual(JSON.parse(requests[1].body), existing
+      ? { title: 'Trip', photoAlbum: { extra: 'keep', shareURL: albumUrl } }
+      : { photoAlbum: { shareURL: albumUrl } });
+    assert.equal(requests[1].method, 'PUT');
+    assert.match(requests[1].url, /root:\/gallery\.yaml:\/content$/);
+  }
+});
+
+test('admin does not overwrite existing album configuration or hide read and write errors', async () => {
+  for (const [result, message] of [
+    [response(JSON.stringify({ photoAlbum: { shareURL: albumUrl } })), /already has an album URL/],
+    [response('[]'), /must contain a mapping/],
+    [response('{"photoAlbum":"invalid"}'), /photoAlbum must be a mapping/],
+    [response('', 503), /read gallery\.yaml.*503/],
+  ]) {
+    const context = loadFunctions('admin.js', async () => result);
+    await assert.rejects(context.savePhotoAlbumShareUrl(files, 'token', albumUrl), message);
+  }
+  const context = loadFunctions('admin.js', async (url, options) =>
+    options.method === 'PUT' ? response('', 403) : response('', 404));
+  await assert.rejects(context.savePhotoAlbumShareUrl(files, 'token', albumUrl), /save gallery\.yaml.*403/);
+});
+
+test('admin prompts for an album URL in an empty shared folder and submits it', async () => {
+  const context = loadForGalleryFlow('admin.js', response('', 404));
+  vm.runInContext(`
+    fetchFolderChildren = async (token, url) => ({ ok: true, items: url === testFolderUrl ? [] : testAlbumItems });
+    fetchSharedFolderRoot = async () => ({ driveId: 'drive', rootId: 'root' });
+    savePhotoAlbumShareUrl = async (items, token, url) => { testCalls.push(url); };
+  `, context);
+  await context.loadAdminData();
+  assert.equal(context.document.getElementById('album-url-form').hidden, false);
+  const input = context.document.getElementById('album-url-input');
+  input.value = 'http://invalid.example';
+  await context.handleAlbumUrlSubmit({ preventDefault() {} });
+  assert.match(context.document.getElementById('album-url-error').textContent, /valid HTTPS/);
+  assert.deepEqual(context.testCalls, []);
+  input.value = albumUrl;
+  vm.runInContext("loadAdminData = async () => { testCalls.push('reload'); };", context);
+  await context.handleAlbumUrlSubmit({ preventDefault() {} });
+  assert.deepEqual(context.testCalls, [albumUrl, 'reload']);
+});
+
+test('admin saves a prompted URL and loads the album', async () => {
+  const context = loadForGalleryFlow('admin.js', response('', 404));
+  let saved;
+  context.fetch = async (url, options) => {
+    if (options.method === 'PUT') {
+      saved = JSON.parse(options.body);
+      return response('');
+    }
+    return saved ? response(JSON.stringify(saved)) : response('', 404);
+  };
+  vm.runInContext('jsyaml.dump = JSON.stringify;', context);
+  await context.loadAdminData();
+  assert.equal(context.document.getElementById('album-url-form').hidden, false);
+  context.document.getElementById('album-url-input').value = albumUrl;
+  await context.handleAlbumUrlSubmit({ preventDefault() {} });
+  assert.deepEqual(saved, { photoAlbum: { shareURL: albumUrl } });
+  assert.equal(context.document.getElementById('album-url-form').hidden, true);
+  assert.deepEqual(context.testResult, ['album.jpg']);
+  assert.deepEqual(context.testErrors, []);
+});
+
+test('admin keeps the album form open and reports a failed save', async () => {
+  const context = loadForGalleryFlow('admin.js', response('', 404));
+  context.fetch = async (url, options) =>
+    options.method === 'PUT' ? response('', 403) : response('', 404);
+  vm.runInContext('jsyaml.dump = JSON.stringify;', context);
+  await context.loadAdminData();
+  context.document.getElementById('album-url-input').value = albumUrl;
+  await context.handleAlbumUrlSubmit({ preventDefault() {} });
+  assert.equal(context.document.getElementById('album-url-form').hidden, false);
+  assert.match(context.document.getElementById('album-url-error').textContent, /403/);
+  assert.equal(context.document.getElementById('album-url-save').disabled, false);
+});
+
+test('admin resolves the shared folder itself when it has no children', async () => {
+  const context = loadFunctions('admin.js', async (url) => {
+    assert.match(url, /\/shares\/u![^/]+\/driveItem$/);
+    return response(JSON.stringify({ id: 'root', parentReference: { driveId: 'drive' } }));
+  });
+  const rootRef = await context.fetchSharedFolderRoot('token', 'https://1drv.ms/f/folder');
+  assert.equal(rootRef.driveId, 'drive');
+  assert.equal(rootRef.rootId, 'root');
+});
 
 test('admin saves metadata to the shared folder, not the album or old subfolder', async () => {
   const requests = [];

@@ -40,6 +40,7 @@ let lastAccessToken = null;
 
 let photos = []; // image items from the configured album
 let sharedFolderItems = []; // items in the shared folder
+let sharedFolderRoot = null;
 let selectedPhoto = null;
 
 // Centralized photos.yaml: a single YAML mapping of photo
@@ -140,37 +141,56 @@ function getRootRef(rootItems = sharedFolderItems) {
   const anyItem = rootItems.find((i) => i.parentReference?.driveId);
   const driveId = anyItem?.parentReference?.driveId;
   const rootId = anyItem?.parentReference?.id;
-  return driveId && rootId ? { driveId, rootId } : null;
+  return driveId && rootId ? { driveId, rootId } : sharedFolderRoot;
 }
 
-/** Reads the required photo album link from the shared folder's gallery.yaml. */
-async function fetchPhotoAlbumShareUrl(rootItems, token) {
+async function fetchSharedFolderRoot(token, shareUrl) {
+  const resp = await fetch(`${GRAPH_API}/shares/${encodeShareUrl(shareUrl)}/driveItem`, {
+    headers: { Authorization: 'Bearer ' + token },
+  });
+  if (!resp.ok) throw new Error(`Could not locate the shared folder (HTTP ${resp.status}).`);
+  const item = await resp.json();
+  const driveId = item.parentReference?.driveId;
+  if (!driveId || !item.id) throw new Error('Could not locate the shared folder in OneDrive.');
+  return { driveId, rootId: item.id };
+}
+
+async function readGalleryConfig(rootItems, token) {
   if (!token) throw new Error('Sign in to read gallery.yaml.');
   const root = getRootRef(rootItems);
   if (!root) {
-    throw new Error('Cannot locate gallery.yaml in the shared folder. Add the file to the folder root.');
+    throw new Error('Cannot locate gallery.yaml in the shared folder.');
   }
 
+  if (typeof jsyaml === 'undefined') {
+    throw new Error('Could not parse gallery.yaml because the YAML parser is unavailable.');
+  }
   const url =
     `${GRAPH_API}/drives/${root.driveId}/items/${root.rootId}:/gallery.yaml:/content`;
   const resp = await fetch(url, {
     headers: { Authorization: 'Bearer ' + token },
   });
-  if (resp.status === 404) {
-    throw new Error('gallery.yaml is required in the shared folder root.');
-  }
+  if (resp.status === 404) return { url, data: {} };
   if (!resp.ok) {
     throw new Error(`Could not read gallery.yaml (HTTP ${resp.status}).`);
   }
-  if (typeof jsyaml === 'undefined') {
-    throw new Error('Could not parse gallery.yaml because the YAML parser is unavailable.');
+  const data = jsyaml.load(await resp.text()) ?? {};
+  if (typeof data !== 'object' || Array.isArray(data)) {
+    throw new Error('gallery.yaml must contain a mapping.');
   }
+  if (data.photoAlbum != null &&
+      (typeof data.photoAlbum !== 'object' || Array.isArray(data.photoAlbum))) {
+    throw new Error('gallery.yaml photoAlbum must be a mapping.');
+  }
+  return { url, data };
+}
 
-  const data = jsyaml.load(await resp.text());
+/** Reads the photo album link from the shared folder's gallery.yaml, if present. */
+async function fetchPhotoAlbumShareUrl(rootItems, token) {
+  const { data } = await readGalleryConfig(rootItems, token);
   const shareUrl = data?.photoAlbum?.shareURL;
-  if (typeof shareUrl !== 'string' || !shareUrl.trim()) {
-    throw new Error('gallery.yaml must set photoAlbum.shareURL to an album URL.');
-  }
+  if (shareUrl == null || (typeof shareUrl === 'string' && !shareUrl.trim())) return null;
+  if (typeof shareUrl !== 'string') throw new Error('gallery.yaml contains an invalid photoAlbum.shareURL.');
 
   let parsedUrl;
   try {
@@ -185,17 +205,33 @@ async function fetchPhotoAlbumShareUrl(rootItems, token) {
   return parsedUrl.href;
 }
 
+async function savePhotoAlbumShareUrl(rootItems, token, shareUrl) {
+  const { url, data } = await readGalleryConfig(rootItems, token);
+  const existing = data.photoAlbum?.shareURL;
+  if (existing != null && (typeof existing !== 'string' || existing.trim())) {
+    throw new Error('gallery.yaml already has an album URL. Reload the page to use it.');
+  }
+  data.photoAlbum = { ...data.photoAlbum, shareURL: shareUrl };
+  const resp = await fetch(url, {
+    method: 'PUT',
+    headers: {
+      Authorization: 'Bearer ' + token,
+      'Content-Type': 'text/yaml',
+    },
+    body: jsyaml.dump(data),
+  });
+  if (!resp.ok) throw new Error(`Could not save gallery.yaml (HTTP ${resp.status}).`);
+}
+
 /** Fetches the centralized photos.yaml file, if present. */
 async function fetchCentralizedMetadata(rootItems, token) {
   if (!token) throw new Error('Sign in to read photos.yaml.');
   if (typeof jsyaml === 'undefined') throw new Error('Could not parse photos.yaml because the YAML parser is unavailable.');
-  const anyItem = rootItems.find((i) => i.parentReference?.driveId);
-  const driveId = anyItem?.parentReference?.driveId;
-  const rootId = anyItem?.parentReference?.id;
-  if (!driveId || !rootId) throw new Error('Cannot locate photos.yaml in the shared folder.');
+  const root = getRootRef(rootItems);
+  if (!root) throw new Error('Cannot locate photos.yaml in the shared folder.');
 
   const url =
-    `${GRAPH_API}/drives/${driveId}/items/${rootId}:/photos.yaml:/content`;
+    `${GRAPH_API}/drives/${root.driveId}/items/${root.rootId}:/photos.yaml:/content`;
   const resp = await fetch(url, {
     headers: { Authorization: 'Bearer ' + token },
   });
@@ -236,14 +272,12 @@ async function saveCentralizedMetadata() {
  *  file/folder or a fetch failure just yields '' (best-effort). */
 async function fetchGalleryDescription(rootItems, token) {
   if (!token) return '';
-  const anyItem = rootItems.find((i) => i.parentReference?.driveId);
-  const driveId = anyItem?.parentReference?.driveId;
-  const rootId = anyItem?.parentReference?.id;
-  if (!driveId || !rootId) return '';
+  const root = getRootRef(rootItems);
+  if (!root) return '';
 
   try {
     const url =
-      `${GRAPH_API}/drives/${driveId}/items/${rootId}:/description.md:/content`;
+      `${GRAPH_API}/drives/${root.driveId}/items/${root.rootId}:/description.md:/content`;
     const resp = await fetch(url, {
       headers: { Authorization: 'Bearer ' + token },
     });
@@ -2186,6 +2220,7 @@ async function loadAdminData() {
 
   showLoading(true);
   document.getElementById('admin-main').hidden = true;
+  document.getElementById('album-url-form').hidden = true;
 
   try {
     const token = pendingAccessToken || (await getTokenRedirect(tokenRequest));
@@ -2203,7 +2238,14 @@ async function loadAdminData() {
     }
 
     sharedFolderItems = rootResult.items;
+    sharedFolderRoot = null;
+    if (!getRootRef()) sharedFolderRoot = await fetchSharedFolderRoot(token, shareUrl);
     const photoAlbumShareUrl = await fetchPhotoAlbumShareUrl(sharedFolderItems, token);
+    if (!photoAlbumShareUrl) {
+      document.getElementById('album-url-form').hidden = false;
+      document.getElementById('album-url-input').focus();
+      return;
+    }
     const photoResult = await fetchFolderChildren(token, photoAlbumShareUrl);
     if (!photoResult.ok) {
       showError(
@@ -2252,9 +2294,34 @@ async function loadAdminData() {
   }
 }
 
+async function handleAlbumUrlSubmit(event) {
+  event.preventDefault();
+  const input = document.getElementById('album-url-input');
+  const error = document.getElementById('album-url-error');
+  const button = document.getElementById('album-url-save');
+  if (button.disabled) return;
+  const value = input.value.trim();
+  if (!isValidShareUrl(value)) {
+    error.textContent = 'Enter a valid HTTPS album share URL.';
+    input.focus();
+    return;
+  }
+  error.textContent = '';
+  button.disabled = true;
+  try {
+    await savePhotoAlbumShareUrl(sharedFolderItems, lastAccessToken, value);
+    await loadAdminData();
+  } catch (err) {
+    error.textContent = 'Could not save the album link: ' + err.message;
+  } finally {
+    button.disabled = false;
+  }
+}
+
 // ---- Event wiring ---------------------------------------------------
 
 setupShareUrlForm();
+document.getElementById('album-url-form').addEventListener('submit', handleAlbumUrlSubmit);
 document.getElementById('admin-signin-btn').addEventListener('click', signIn);
 document.getElementById('admin-signout-btn').addEventListener('click', signOut);
 document.getElementById('admin-sidecar-form').addEventListener('submit', handleSave);

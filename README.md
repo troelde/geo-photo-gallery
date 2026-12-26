@@ -14,7 +14,7 @@ A static, client-side-only web app that displays photos and MP4 videos from a sh
 2. Create two separate links to the **same** metadata folder:
    - **Public gallery link:** set it to **"Anyone with the link can view"**, not edit. This is the folder link you can share with viewers.
    - **Private admin link:** use a link restricted to your account, or a **people with existing access** link if available. Keep it private and sign in to the Admin App as the folder owner, who already has read/write access. Confirm that this link works with the Admin App.
-3. In the root of that folder, create `gallery.yaml` containing the **view-only** album share URL:
+3. In the root of that folder, create `gallery.yaml` containing the **view-only** album share URL, or let the Admin App prompt you for the link and create or update the file:
 
    ```yaml
    photoAlbum:
@@ -173,6 +173,7 @@ You can hand-edit `photos.yaml` directly in OneDrive, or use the **Admin App** b
 
 - Open it by navigating to it directly, e.g. `https://troelde.github.io/geo-photo-gallery/admin.html` (or `admin.html` locally). Enter the **private admin link** for the metadata folder when prompted, or supply it using `?shareUrl=`. Do not share this link publicly.
 - Sign in with the **OneDrive account that owns** the shared folder — writing files only works if that account actually has edit rights on the drive.
+- If `gallery.yaml` or its album URL is missing, enter the view-only album link when prompted. The Admin App saves it to `gallery.yaml` in the metadata folder.
 - The app has four tabs: **📷 Photos**, **📝 Gallery Description**, **🗓️ Day Descriptions**, and **📄 Export**.
 - **Gallery Description tab**: edit the overall gallery intro (`description.md`) in a Markdown textarea with a live-updating rendered preview alongside it, and save it back to OneDrive with **Save description**.
 - **Day Descriptions tab**: lists every calendar day that has at least one photo (grouped the same way as the Photos tab, using `photos.yaml` date overrides where set), with a dot badge marking days that already have a `YYYYMMDD-description.md` file. Selecting a day opens the same split Markdown/preview editor — if that day's file doesn't exist yet, the editor starts empty and **Save description** *creates* `YYYYMMDD-description.md` for that date; if it already exists, Save just updates it.

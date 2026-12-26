@@ -32,6 +32,13 @@
     <p id="share-url-error" class="share-url-error" role="alert"></p>
     <button class="btn" type="submit">Open gallery</button>
   </form>
+  <form id="album-url-form" class="share-url-form" hidden novalidate>
+    <label for="album-url-input">OneDrive photo album share URL</label>
+    <p class="subtle">Enter a view-only album link. It will be saved in <code>gallery.yaml</code> in the metadata folder.</p>
+    <input id="album-url-input" type="url" autocomplete="url" required />
+    <p id="album-url-error" class="share-url-error" role="alert"></p>
+    <button id="album-url-save" class="btn" type="submit">Save and open gallery</button>
+  </form>
   <div id="admin-loading" hidden>
     <div class="spinner"></div>
     <p>Loading photos…</p>

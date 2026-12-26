@@ -2,7 +2,7 @@
 
 A static, client-side-only web app that displays photos and MP4 videos from a shared OneDrive album as a date-grouped gallery and an interactive GPS map (media thumbnails plotted on OpenStreetMap / OpenTopoMap / satellite imagery). A separate shared OneDrive folder holds the gallery configuration and metadata.
 
-**Live demo:** https://troelde.github.io/geo-photo-gallery/
+**Use the app:** https://troelde.github.io/geo-photo-gallery/
 
 ---
 
@@ -36,7 +36,6 @@ Microsoft Graph requires a signed-in user to read a share — even "Anyone with 
 
 ```js
 const CONFIG = {
-  shareUrl: 'https://1drv.ms/f/...YOUR_FOLDER_LINK',
   clientId: 'xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx',
   map: {
     defaultCenter: [20, 0],
@@ -59,7 +58,7 @@ npx serve . -p 8080
 # VS Code: install the "Live Server" extension and click "Go Live"
 ```
 
-Then open **http://localhost:8080** and click **Sign in to Microsoft**.
+Then open **http://localhost:8080**, enter the metadata folder's share URL when prompted, and click **Sign in to Microsoft**.
 
 ---
 
@@ -107,7 +106,7 @@ You can hand-edit `description.md` and `YYYYMMDD-description.md` directly in One
 
 ### OneDrive photo album
 
-The app's `shareUrl` (or `?shareUrl=` override) points to the OneDrive folder containing the metadata files. Its required `gallery.yaml` file points to the album:
+The folder share URL entered in the app (or supplied as `?shareUrl=`) points to the OneDrive folder containing the metadata files. Its required `gallery.yaml` file points to the album:
 
 ```yaml
 photoAlbum:
@@ -152,7 +151,7 @@ You can hand-edit `photos.yaml` directly in OneDrive, or use the **Admin App** b
 
 `admin.html` is a standalone page (not linked from the public gallery) for creating, editing, and deleting per-photo metadata overrides (GPS position, description, taken date) without touching OneDrive directly. It reads/writes the centralized `photos.yaml` file described above.
 
-- Open it by navigating to it directly, e.g. `https://troelde.github.io/geo-photo-gallery/admin.html` (or `admin.html` locally). It supports the same `?shareUrl=` override as the gallery.
+- Open it by navigating to it directly, e.g. `https://troelde.github.io/geo-photo-gallery/admin.html` (or `admin.html` locally). Enter the metadata folder share URL when prompted, or supply it using `?shareUrl=` as in the gallery.
 - Sign in with the **OneDrive account that owns** the shared folder — writing files only works if that account actually has edit rights on the drive.
 - The app has four tabs: **📷 Photos**, **📝 Gallery Description**, **🗓️ Day Descriptions**, and **📄 Export**.
 - **Gallery Description tab**: edit the overall gallery intro (`description.md`) in a Markdown textarea with a live-updating rendered preview alongside it, and save it back to OneDrive with **Save description**.
@@ -178,19 +177,19 @@ Any static hosting works: **GitHub Pages**, **Netlify**, **Vercel**, **Azure Sta
 
 After deploying, add your production URL as an additional **Redirect URI** in your Azure App Registration (Authentication blade → SPA platform), exactly matching the deployed URL (including trailing slash), alongside `http://localhost:8080/`.
 
-> ⚠️ Because `config.js` is committed to the repo, your OneDrive share URL and Azure client ID become publicly visible if the repo is public. The client ID is not a secret for public client SPA apps, but only commit a share URL you're comfortable exposing.
+> ⚠️ A folder share URL entered into the app appears in the browser's address bar and history. Anyone with access to that URL may be able to access the share. The Azure client ID in `config.js` is not a secret for public client SPA apps.
 
 ---
 
-## Viewing a Different Share Without Editing config.js
+## Opening a Gallery with a Link
 
-You can override the configured share URL at runtime with a `?shareUrl=` query parameter, e.g.:
+You can provide the metadata folder share URL with a `?shareUrl=` query parameter, e.g.:
 
 ```
 https://troelde.github.io/geo-photo-gallery/?shareUrl=https://1drv.ms/f/...OTHER_LINK
 ```
 
-This is handy for sharing links to a different gallery without redeploying. The parameter should point to the ordinary folder containing that gallery's metadata; its `gallery.yaml` selects the photo album. If the parameter is absent, `config.js`'s `shareUrl` is used as the default.
+The parameter should point to the folder containing that gallery's metadata; its `gallery.yaml` selects the photo album. Encode the value when it contains characters such as `&`. If the parameter is absent, the app asks for the folder URL.
 
 ---
 
@@ -200,11 +199,12 @@ This is handy for sharing links to a different gallery without redeploying. The 
 geo-photo-gallery/
 ├── index.html    — Gallery app shell + HTML structure
 ├── app.js        — MSAL auth, OneDrive Graph API, gallery + map logic
+├── share-url.js  — Shared folder URL input and validation
 ├── admin.html    — Standalone admin app shell (edit photos.yaml overrides)
 ├── admin.js      — Admin app: MSAL auth (write scope), list/edit/save/delete
 ├── admin.css     — Admin app layout styles (loaded alongside style.css)
 ├── style.css     — Dark-theme responsive styles
-├── config.js     — Your share URL and Azure client ID (edit this)
+├── config.js     — Azure client ID and map defaults (edit this)
 └── README.md     — This file
 ```
 

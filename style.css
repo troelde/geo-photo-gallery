@@ -106,6 +106,29 @@ main {
   margin: 0 auto;
 }
 
+.share-url-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.6rem;
+  max-width: 64rem;
+  margin: 1rem 1.5rem;
+}
+main .share-url-form { margin: 0 0 1.5rem; }
+.share-url-form[hidden] { display: none; }
+.share-url-form input {
+  width: 100%;
+  min-width: 0;
+  min-height: 2.75rem;
+  padding: 0.6rem;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  font: inherit;
+}
+.share-url-form .btn { justify-self: start; }
+.share-url-error { color: #f87171; }
+
 /* ---- Loading ---- */
 #loading {
   display: flex;

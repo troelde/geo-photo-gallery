@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Geo Photo Gallery — Admin</title>
-  <link rel="stylesheet" href="style.css" />
+  <link rel="stylesheet" href="style.css?v=share-url-1" />
   <link rel="stylesheet" href="admin.css" />
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
 </head>
@@ -25,6 +25,13 @@
     make changes.
   </p>
 
+  <form id="share-url-form" class="share-url-form" hidden novalidate>
+    <label for="share-url-input">OneDrive metadata folder share URL</label>
+    <p class="subtle">Enter the link to the folder containing <code>gallery.yaml</code>.</p>
+    <input id="share-url-input" type="url" autocomplete="url" required />
+    <p id="share-url-error" class="share-url-error" role="alert"></p>
+    <button class="btn" type="submit">Open gallery</button>
+  </form>
   <div id="admin-loading" hidden>
     <div class="spinner"></div>
     <p>Loading photos…</p>
@@ -222,6 +229,7 @@
   <script src="https://unpkg.com/jspdf@2.5.2/dist/jspdf.umd.min.js"></script>
   <script src="https://unpkg.com/@azure/msal-browser@5.17.3/lib/msal-browser.min.js"></script>
   <script src="config.js"></script>
+  <script src="share-url.js"></script>
   <script src="admin.js"></script>
 </body>
 </html>

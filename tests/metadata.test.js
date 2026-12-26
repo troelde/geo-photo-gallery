@@ -113,9 +113,14 @@ function loadForGalleryFlow(filename, galleryFile, metadata = {}, albumItems = [
   const end = source.search(/\/\/ ---- Event [Ww]iring/);
   assert.ok(end > 0);
   const nodes = new Map();
+  const folderUrl = 'https://1drv.ms/f/folder';
   const context = vm.createContext({
-    CONFIG: { clientId: 'test', shareUrl: 'https://1drv.ms/f/folder' },
-    window: { location: { origin: 'http://localhost', pathname: '/', search: '' } },
+    CONFIG: { clientId: 'test' },
+    window: { location: {
+      origin: 'http://localhost',
+      pathname: '/',
+      search: `?shareUrl=${encodeURIComponent(folderUrl)}`,
+    } },
     document: {
       getElementById: (id) => {
         if (!nodes.has(id)) nodes.set(id, { addEventListener() {} });
@@ -132,9 +137,11 @@ function loadForGalleryFlow(filename, galleryFile, metadata = {}, albumItems = [
     testResult: [],
     testMapResult: [],
     testFiles: files,
+    testFolderUrl: folderUrl,
     testMetadata: metadata,
     testAlbumItems: albumItems,
   });
+  vm.runInContext(fs.readFileSync(path.join(root, 'share-url.js'), 'utf8'), context);
   vm.runInContext(source.slice(0, end), context);
   vm.runInContext(`
     username = 'test';
@@ -146,7 +153,7 @@ function loadForGalleryFlow(filename, galleryFile, metadata = {}, albumItems = [
     ${filename === 'app.js' ? `
       fetchShareChildren = async (token, url) => {
         testCalls.push(url);
-        return { ok: true, items: url === CONFIG.shareUrl
+        return { ok: true, items: url === testFolderUrl
           ? [...testFiles, { name: 'folder.jpg', file: { mimeType: 'image/jpeg' } }]
           : testAlbumItems };
       };
@@ -157,7 +164,7 @@ function loadForGalleryFlow(filename, galleryFile, metadata = {}, albumItems = [
     ` : `
       fetchFolderChildren = async (token, url) => {
         testCalls.push(url);
-        return { ok: true, items: url === CONFIG.shareUrl
+        return { ok: true, items: url === testFolderUrl
           ? [...testFiles, { name: 'folder.jpg', file: { mimeType: 'image/jpeg' } }]
           : testAlbumItems };
       };
@@ -278,6 +285,15 @@ test('admin rolls back failed visibility and override writes', async () => {
 });
 
 for (const filename of ['app.js', 'admin.js']) {
+  test(`${filename} requests a folder URL before loading the gallery`, async () => {
+    const context = loadForGalleryFlow(filename, response('', 404));
+    context.window.location.search = '';
+    await context[filename === 'app.js' ? 'loadPhotos' : 'loadAdminData']();
+    assert.equal(context.document.getElementById('share-url-form').hidden, false);
+    assert.deepEqual(context.testCalls, []);
+    assert.deepEqual(context.testErrors, []);
+  });
+
   test(`${filename} uses only album media and reports missing album configuration`, async () => {
     const loadName = filename === 'app.js' ? 'loadPhotos' : 'loadAdminData';
     const missing = loadForGalleryFlow(filename, response('', 404));

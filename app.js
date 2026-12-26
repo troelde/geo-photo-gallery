@@ -135,15 +135,6 @@ function getItemTakenDate(item, centralizedData) {
   return null;
 }
 
-/** Resolves the OneDrive share URL to use: a `?shareUrl=` query parameter
- *  takes priority (lets you link to a different shared folder without
- *  editing config.js), falling back to CONFIG.shareUrl otherwise. */
-function getShareUrl() {
-  const fromQuery = new URLSearchParams(window.location.search).get('shareUrl');
-  return fromQuery || CONFIG.shareUrl;
-}
-
-
 /** Fetch all children of a shared item, following nextLink pages. */
 async function fetchShareChildren(token, shareUrl) {
   const shareId = encodeShareUrl(shareUrl);
@@ -918,15 +909,8 @@ function plotPhotosOnMap(items) {
 // ---- Main Load ----------------------------------------------
 
 async function loadPhotos() {
-  const shareUrl = getShareUrl();
-  if (!shareUrl || shareUrl.includes('YOUR_SHARE_LINK')) {
-    showError(
-      'Please open <strong>config.js</strong> and set your OneDrive share URL ' +
-        '(or pass one via <code>?shareUrl=</code> in the page URL). ' +
-        'See <a href="README.md">README.md</a> for instructions.'
-    );
-    return;
-  }
+  const shareUrl = requestShareUrl();
+  if (!shareUrl) return;
 
   clearError();
 
@@ -960,7 +944,7 @@ async function loadPhotos() {
 
     lastAccessToken = token;
 
-    const rootResult = await fetchShareChildren(token, getShareUrl());
+    const rootResult = await fetchShareChildren(token, shareUrl);
 
     if (!rootResult.ok) {
       showError(
@@ -1107,6 +1091,7 @@ document.addEventListener('keydown', (e) => {
 });
 
 // Auth buttons
+setupShareUrlForm();
 document.getElementById('signin-btn').addEventListener('click', signIn);
 document.getElementById('signout-btn').addEventListener('click', signOut);
 

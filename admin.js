@@ -112,12 +112,6 @@ function encodeShareUrl(url) {
   return 'u!' + b64;
 }
 
-/** Same `?shareUrl=` override pattern as the public gallery. */
-function getShareUrl() {
-  const fromQuery = new URLSearchParams(window.location.search).get('shareUrl');
-  return fromQuery || CONFIG.shareUrl;
-}
-
 /** Fetch all children of a shared item, following nextLink pages. */
 async function fetchFolderChildren(token, shareUrl) {
   const shareId = encodeShareUrl(shareUrl);
@@ -2174,14 +2168,8 @@ async function handleToggleVisibility() {
 // ---- Main load ----------------------------------------------------
 
 async function loadAdminData() {
-  const shareUrl = getShareUrl();
-  if (!shareUrl || shareUrl.includes('YOUR_SHARE_LINK')) {
-    showError(
-      'Please open <strong>config.js</strong> and set your OneDrive share URL ' +
-        '(or pass one via <code>?shareUrl=</code> in the page URL).'
-    );
-    return;
-  }
+  const shareUrl = requestShareUrl();
+  if (!shareUrl) return;
 
   clearError();
 
@@ -2266,6 +2254,7 @@ async function loadAdminData() {
 
 // ---- Event wiring ---------------------------------------------------
 
+setupShareUrlForm();
 document.getElementById('admin-signin-btn').addEventListener('click', signIn);
 document.getElementById('admin-signout-btn').addEventListener('click', signOut);
 document.getElementById('admin-sidecar-form').addEventListener('submit', handleSave);

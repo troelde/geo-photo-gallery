@@ -1,16 +1,10 @@
 // ============================================================
 // Geo Photo Gallery — Configuration
-// Edit this file to connect to your OneDrive share.
+// Edit this file to configure the app.
 // ============================================================
 
 const CONFIG = {
-  // Paste your OneDrive "Anyone with the link" share URL here.
-  // How to get it:
-  //   OneDrive → right-click your photos folder → Share
-  //   → "Anyone with the link can view" → Copy link
-  shareUrl: 'https://1drv.ms/f/c/99ad336b2325601b/IgBWQR1Nwb5eRZ09VnaZO-ZzAVRlkuoNDh1EP8GDBcI2-9A',
-
-  // Azure App Client ID — needed only if the anonymous fetch fails (likely).
+  // Azure App Client ID — required for Microsoft sign-in.
   // How to get one (free, ~5 min):
   //   1. Go to https://portal.azure.com → "App registrations" → New registration
   //   2. Name: anything (e.g. "geo-photo-gallery")

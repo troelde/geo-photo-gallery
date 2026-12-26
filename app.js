@@ -135,14 +135,19 @@ function getItemTakenDate(item, centralizedData) {
   return null;
 }
 
-/** Fetch all children of a shared item, following nextLink pages. */
+/** Redeem a sharing link, then fetch its children, following nextLink pages. */
 async function fetchShareChildren(token, shareUrl) {
   const shareId = encodeShareUrl(shareUrl);
+  const headers = token ? { Authorization: `Bearer ${token}` } : {};
+  const redemption = await fetch(`${GRAPH_API}/shares/${shareId}`, {
+    headers: { ...headers, Prefer: 'redeemSharingLink' },
+  });
+  if (!redemption.ok) return { ok: false, status: redemption.status, stage: 'redemption' };
+
   const firstPage =
     `${GRAPH_API}/shares/${shareId}/driveItem/children` +
     `?$expand=thumbnails&$top=200`;
 
-  const headers = token ? { Authorization: `Bearer ${token}` } : {};
   const items = [];
   let url = firstPage;
 
@@ -947,7 +952,8 @@ async function loadPhotos() {
 
     if (!rootResult.ok) {
       showError(
-        `Could not load the shared folder (HTTP ${rootResult.status}). ` +
+        `${rootResult.stage === 'redemption' ? 'Could not redeem the shared folder link' : 'Could not load the shared folder'} ` +
+          `(HTTP ${rootResult.status}). ` +
           'Check that your folder share URL is correct and set to "Anyone with the link".'
       );
       return;
@@ -962,7 +968,8 @@ async function loadPhotos() {
 
     if (!photoResult.ok) {
       showError(
-        `Could not load photos from the configured album (HTTP ${photoResult.status}). ` +
+        `${photoResult.stage === 'redemption' ? 'Could not redeem the configured album link' : 'Could not load photos from the configured album'} ` +
+          `(HTTP ${photoResult.status}). ` +
           'Check the photoAlbum.shareURL in gallery.yaml.'
       );
       return;

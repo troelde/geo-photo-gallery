@@ -91,6 +91,8 @@ Sign-in uses [MSAL.js](https://github.com/AzureAD/microsoft-authentication-libra
 3. You're redirected back and your photos load automatically
 4. The session is cached in `sessionStorage`, so you won't need to sign in again until you close the tab
 
+The gallery asks Microsoft Graph to redeem the metadata folder and album sharing links for the signed-in account before loading them. Redemption may grant lasting access, like opening the links in OneDrive; the links' permissions still apply.
+
 ---
 
 ## Features

@@ -493,3 +493,56 @@ test('gallery reads root description files from subsequent listing pages', async
   assert.equal(descriptions.global, 'Intro');
   assert.equal(descriptions.byDate.get('2026-07-12'), 'Day');
 });
+
+test('gallery redeems each link before listing its children', async () => {
+  const requests = [];
+  const context = loadFunctions('app.js', async (url, options) => {
+    requests.push({ url, headers: options.headers });
+    if (url.includes('/children')) return response('{"value":[]}');
+    return response('{}');
+  });
+  for (const url of ['https://1drv.ms/f/folder', albumUrl]) {
+    assert.equal((await context.fetchShareChildren('token', url)).ok, true);
+    const shareId = context.encodeShareUrl(url);
+    const redemption = requests[requests.length - 2];
+    const listing = requests[requests.length - 1];
+    assert.equal(redemption.url, `${graph}/shares/${shareId}`);
+    assert.equal(redemption.headers.Prefer, 'redeemSharingLink');
+    assert.equal(redemption.headers.Authorization, 'Bearer token');
+    assert.ok(listing.url.startsWith(`${graph}/shares/${shareId}/driveItem/children`));
+    assert.equal(listing.headers.Prefer, undefined);
+  }
+});
+
+test('gallery reports failed redemption without listing children', async () => {
+  const requests = [];
+  const context = loadFunctions('app.js', async (url) => {
+    requests.push(url);
+    return response('', 403);
+  });
+  const result = await context.fetchShareChildren('token', albumUrl);
+  assert.equal(result.ok, false);
+  assert.equal(result.status, 403);
+  assert.equal(result.stage, 'redemption');
+  assert.equal(requests.length, 1);
+});
+
+test('gallery distinguishes redemption errors for the folder and album', async () => {
+  for (const [failOnAlbum, message] of [
+    [false, /redeem the shared folder link \(HTTP 403\)/],
+    [true, /redeem the configured album link \(HTTP 403\)/],
+  ]) {
+    const context = loadForGalleryFlow('app.js', response(JSON.stringify({
+      photoAlbum: { shareURL: albumUrl },
+    })));
+    context.testFailOnAlbum = failOnAlbum;
+    vm.runInContext(`
+      fetchShareChildren = async (token, url) =>
+        !testFailOnAlbum || url !== testFolderUrl
+          ? { ok: false, status: 403, stage: 'redemption' }
+          : { ok: true, items: testFiles };
+    `, context);
+    await context.loadPhotos();
+    assert.match(context.testErrors[0], message);
+  }
+});

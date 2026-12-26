@@ -2318,9 +2318,17 @@ async function handleAlbumUrlSubmit(event) {
   }
 }
 
+function setupGalleryLink() {
+  const galleryUrl = new URL('./', window.location.href);
+  const shareUrl = getShareUrl();
+  if (isValidShareUrl(shareUrl)) galleryUrl.searchParams.set('shareUrl', shareUrl);
+  document.getElementById('admin-open-gallery').href = galleryUrl.href;
+}
+
 // ---- Event wiring ---------------------------------------------------
 
 setupShareUrlForm();
+setupGalleryLink();
 document.getElementById('album-url-form').addEventListener('submit', handleAlbumUrlSubmit);
 document.getElementById('admin-signin-btn').addEventListener('click', signIn);
 document.getElementById('admin-signout-btn').addEventListener('click', signOut);

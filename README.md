@@ -171,6 +171,7 @@ You can hand-edit `photos.yaml` directly in OneDrive, or use the **Admin App** b
 
 - Open it by navigating to it directly, e.g. `https://troelde.github.io/geo-photo-gallery/admin.html` (or `admin.html` locally). Enter the same **view-only** metadata folder link used by the gallery when prompted, or supply it using `?shareUrl=`.
 - Sign in with the **OneDrive account that owns** the shared folder — writing files only works if that account actually has edit rights on the drive.
+- **Open gallery** opens the gallery in a new tab using the same metadata folder link.
 - If `gallery.yaml` or its album URL is missing, enter the view-only album link when prompted. The Admin App saves it to `gallery.yaml` in the metadata folder.
 - The app has four tabs: **📷 Photos**, **📝 Gallery Description**, **🗓️ Day Descriptions**, and **📄 Export**.
 - **Gallery Description tab**: edit the overall gallery intro (`description.md`) in a Markdown textarea with a live-updating rendered preview alongside it, and save it back to OneDrive with **Save description**.

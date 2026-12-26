@@ -434,6 +434,28 @@ test('admin resolves the shared folder itself when it has no children', async ()
   assert.equal(rootRef.rootId, 'root');
 });
 
+test('admin gallery link opens the same folder without forwarding other parameters', () => {
+  const shareUrl = 'https://1drv.ms/f/example?x=1&y=two';
+  for (const [search, expected] of [
+    [`?shareUrl=${encodeURIComponent(shareUrl)}&other=1`, shareUrl],
+    ['?other=1', null],
+    ['?shareUrl=http%3A%2F%2Fexample.com', null],
+  ]) {
+    const context = loadForGalleryFlow('admin.js', response('', 404));
+    context.window.location.href = `https://example.com/gallery/admin.html${search}#section`;
+    context.window.location.search = search;
+    context.setupGalleryLink();
+    const link = new URL(context.document.getElementById('admin-open-gallery').href);
+    assert.equal(link.href.startsWith('https://example.com/gallery/'), true);
+    assert.equal(link.pathname, '/gallery/');
+    assert.equal(link.searchParams.get('shareUrl'), expected);
+    assert.equal(link.searchParams.has('other'), false);
+    assert.equal(link.hash, '');
+  }
+  const html = fs.readFileSync(path.join(root, 'admin.html'), 'utf8');
+  assert.match(html, /<a id="admin-open-gallery"[^>]*target="_blank"[^>]*rel="noopener noreferrer"/);
+});
+
 test('admin saves metadata to the shared folder, not the album or old subfolder', async () => {
   const requests = [];
   const context = loadFunctions('admin.js', async (url, options) => {

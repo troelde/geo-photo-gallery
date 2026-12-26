@@ -21,7 +21,11 @@
 #admin-auth-bar {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 0.75rem;
+}
+#admin-open-gallery {
+  text-decoration: none;
 }
 #admin-auth-status {
   color: var(--muted);

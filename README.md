@@ -21,6 +21,15 @@ A static, client-side-only web app that displays photos and MP4 videos from a sh
 
 The folder URL identifies the gallery; the album URL in `gallery.yaml` identifies its photos and videos. The signed-in account must be able to access both shares.
 
+```mermaid
+flowchart LR
+    App[Gallery app] -->|folder share URL| Folder[Shared metadata folder]
+    Folder --> Config[gallery.yaml]
+    Folder --> Metadata[Photo metadata and descriptions]
+    Config -->|album share URL| Album[Shared OneDrive album]
+    Album --> Media[Photos and videos]
+```
+
 ### 2 — Register a free Azure App (~5 minutes)
 
 Microsoft Graph requires a signed-in user to read a share — even "Anyone with the link" shares — so this step is mandatory, not optional.

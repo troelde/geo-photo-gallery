@@ -10,29 +10,42 @@ A static, client-side-only web app that displays photos and MP4 videos from a sh
 
 ### 1 — Share a OneDrive album and metadata folder
 
-1. In OneDrive, share the photo album containing your photos and videos. Copy its album share URL (looks like `https://1drv.ms/a/...`).
-2. Share a folder for your gallery metadata with **"Anyone with the link can view"**. Copy its folder share URL (looks like `https://1drv.ms/f/...`).
-3. In the root of that folder, create `gallery.yaml` containing your album share URL:
+1. In OneDrive, create a **view-only** share link for the photo album containing your photos and videos, accessible to your intended viewers. Copy its album share URL (looks like `https://1drv.ms/a/...`).
+2. Create two separate links to the **same** metadata folder:
+   - **Public gallery link:** set it to **"Anyone with the link can view"**, not edit. This is the folder link you can share with viewers.
+   - **Private admin link:** use a link restricted to your account, or a **people with existing access** link if available. Keep it private and sign in to the Admin App as the folder owner, who already has read/write access. Confirm that this link works with the Admin App.
+3. In the root of that folder, create `gallery.yaml` containing the **view-only** album share URL:
 
    ```yaml
    photoAlbum:
      shareURL: https://1drv.ms/a/...YOUR_ALBUM_LINK
    ```
 
-The folder URL identifies the gallery; the album URL in `gallery.yaml` identifies its photos and videos. The signed-in account must be able to access both shares.
+Use the public folder link in the gallery and the separate private folder link in the Admin App. Both identify the same metadata folder; the album URL in `gallery.yaml` identifies its photos and videos. The signed-in account must be able to access both the folder and album.
+
+> **Important:** Check that the two folder links are distinct; do not change the public link to allow editing. If OneDrive does not offer a separate suitably restricted link, do not use an "Anyone can edit" link as a substitute. Never publish an edit-capable link or place one in `gallery.yaml`. OneDrive permissions are additive: another edit link, direct access, or group access can still grant editing even if the public link is view-only. Review the folder and album's existing permissions and links, and verify with a separate non-owner account that viewers can read but cannot edit. The private link itself does not remove any existing access.
 
 ```mermaid
 flowchart LR
-    App[Gallery app] -->|folder share URL| Folder[Shared metadata folder]
+    App[Gallery app] -->|public view-only link| Folder[Shared metadata folder]
+    Admin[Admin app] -->|private link, owner read/write| Folder
     Folder --> Config[gallery.yaml]
     Folder --> Metadata[Photo metadata and descriptions]
-    Config -->|album share URL| Album[Shared OneDrive album]
+    Config -->|view-only album link| Album[Shared OneDrive album]
     Album --> Media[Photos and videos]
 ```
 
-### 2 — Register a free Azure App (~5 minutes)
+### 2 — Open the hosted app
 
-Microsoft Graph requires a signed-in user to read a share — even "Anyone with the link" shares — so this step is mandatory, not optional.
+Open **https://troelde.github.io/geo-photo-gallery/**, enter the **public view-only** metadata folder link, and click **Sign in to Microsoft**. You can use this hosted app for your gallery without deploying your own copy.
+
+Microsoft Graph requires a signed-in user to read a share, even an "Anyone with the link" share.
+
+### Optional — Run your own copy
+
+To run the app locally or deploy your own copy, register an Azure app and configure it as follows.
+
+#### Register a free Azure App (~5 minutes)
 
 1. Go to <https://portal.azure.com> → **App registrations** → **New registration**
 2. Name: `geo-photo-gallery` (or anything)
@@ -41,7 +54,7 @@ Microsoft Graph requires a signed-in user to read a share — even "Anyone with 
    - Add your production URL too if you deploy (e.g. `https://<you>.github.io/geo-photo-gallery/`)
 5. Click **Register** → copy the **Application (client) ID**
 
-### 3 — Fill in `config.js`
+#### Fill in `config.js`
 
 ```js
 const CONFIG = {
@@ -53,7 +66,7 @@ const CONFIG = {
 };
 ```
 
-### 4 — Run locally
+#### Run locally
 
 You need a local HTTP server (required for MSAL's redirect-based sign-in — `file://` won't work).
 
@@ -67,7 +80,7 @@ npx serve . -p 8080
 # VS Code: install the "Live Server" extension and click "Go Live"
 ```
 
-Then open **http://localhost:8080**, enter the metadata folder's share URL when prompted, and click **Sign in to Microsoft**.
+Then open **http://localhost:8080**, enter the **public view-only** metadata folder link when prompted, and click **Sign in to Microsoft**.
 
 ---
 
@@ -115,7 +128,7 @@ You can hand-edit `description.md` and `YYYYMMDD-description.md` directly in One
 
 ### OneDrive photo album
 
-The folder share URL entered in the app (or supplied as `?shareUrl=`) points to the OneDrive folder containing the metadata files. Its required `gallery.yaml` file points to the album:
+The folder share URL entered in the app (or supplied as `?shareUrl=`) points to the OneDrive folder containing the metadata files. Use the public view-only link for the gallery and the separate private link for Admin. The folder's required `gallery.yaml` file points to the album:
 
 ```yaml
 photoAlbum:
@@ -123,8 +136,6 @@ photoAlbum:
 ```
 
 The app loads photos and MP4 videos from the album and reads `photos.yaml` and the description files from the shared folder. The album must be shared with a link the signed-in account can access. A missing `gallery.yaml` or album URL is reported as an error.
-
-Existing galleries that keep metadata in a `metadata` subfolder must move those files into the shared folder root. The app does not read the old subfolder.
 
 MP4 videos (`.mp4`, or items reported by OneDrive as `video/mp4`) are included alongside photos in the gallery and admin app. The gallery displays a play badge on video thumbnails and opens native browser video playback in the lightbox. Items are grouped chronologically using `photos.yaml` date overrides first, then a video filename timestamp (`YYYYMMDD_HHMMSS` or `YYYYMMDD-HHMMSS`), then the OneDrive taken date, filename timestamp, and creation date. Playback depends on the browser supporting the video's codecs; some MP4s, especially HEVC/H.265 videos, are not supported by every browser.
 
@@ -160,7 +171,7 @@ You can hand-edit `photos.yaml` directly in OneDrive, or use the **Admin App** b
 
 `admin.html` is a standalone page (not linked from the public gallery) for creating, editing, and deleting per-photo metadata overrides (GPS position, description, taken date) without touching OneDrive directly. It reads/writes the centralized `photos.yaml` file described above.
 
-- Open it by navigating to it directly, e.g. `https://troelde.github.io/geo-photo-gallery/admin.html` (or `admin.html` locally). Enter the metadata folder share URL when prompted, or supply it using `?shareUrl=` as in the gallery.
+- Open it by navigating to it directly, e.g. `https://troelde.github.io/geo-photo-gallery/admin.html` (or `admin.html` locally). Enter the **private admin link** for the metadata folder when prompted, or supply it using `?shareUrl=`. Do not share this link publicly.
 - Sign in with the **OneDrive account that owns** the shared folder — writing files only works if that account actually has edit rights on the drive.
 - The app has four tabs: **📷 Photos**, **📝 Gallery Description**, **🗓️ Day Descriptions**, and **📄 Export**.
 - **Gallery Description tab**: edit the overall gallery intro (`description.md`) in a Markdown textarea with a live-updating rendered preview alongside it, and save it back to OneDrive with **Save description**.
@@ -176,7 +187,7 @@ You can hand-edit `photos.yaml` directly in OneDrive, or use the **Admin App** b
 - Descriptions/captions containing literal HTML entities (e.g. `&quot;`, `&amp;`, `&#39;`) — which can happen if the text was authored or synced through a tool that HTML-escaped it — are automatically decoded (e.g. `&quot;bare&quot;` becomes `"bare"`) before being rendered in the PDF export.
 - The gallery description and each day's description are rendered **richly** in the PDF, not just as plain text: headings, **bold**/*italic*, and bullet lists are preserved, Markdown links (e.g. `[View on map](https://...)`) become real clickable links in the PDF, and any Markdown image (e.g. `![Map](https://...)`) is fetched and embedded directly into the page. An image link can be an external URL or a OneDrive/SharePoint "Anyone with the link" share link (e.g. one you get from OneDrive's own **Share** button, like `![Kart](https://1drv.ms/i/...)`) — those are automatically resolved to their real downloadable image via the Graph API using your signed-in session before being embedded. If an image in a description can't be fetched/decoded (or you're not signed in when a OneDrive share link needs resolving), the export still completes — it just prints an "[image unavailable: ...]" note in its place instead of failing.
 
-> ⚠️ The admin app requests the `Files.ReadWrite` Graph scope (read-only `Files.Read` is not enough to write files), so the **first sign-in triggers a fresh Microsoft consent prompt**, even if you've already signed into the main gallery. You'll also need to add `admin.html`'s URL (e.g. `http://localhost:8080/admin.html` and your deployed `.../admin.html`) as an additional **Redirect URI** in your Azure App Registration, the same way you did for `index.html`.
+> ⚠️ The admin app requests the `Files.ReadWrite` Graph scope (read-only `Files.Read` is not enough to write files), so the **first sign-in triggers a fresh Microsoft consent prompt**, even if you've already signed into the main gallery. If you run your own copy, you'll also need to add `admin.html`'s URL (e.g. `http://localhost:8080/admin.html` and your deployed `.../admin.html`) as an additional **Redirect URI** in your Azure App Registration, the same way you did for `index.html`.
 
 ---
 
@@ -192,13 +203,13 @@ After deploying, add your production URL as an additional **Redirect URI** in yo
 
 ## Opening a Gallery with a Link
 
-You can provide the metadata folder share URL with a `?shareUrl=` query parameter, e.g.:
+You can provide the **public view-only** metadata folder link with a `?shareUrl=` query parameter, e.g.:
 
 ```
 https://troelde.github.io/geo-photo-gallery/?shareUrl=https://1drv.ms/f/...OTHER_LINK
 ```
 
-The parameter should point to the folder containing that gallery's metadata; its `gallery.yaml` selects the photo album. Encode the value when it contains characters such as `&`. If the parameter is absent, the app asks for the folder URL.
+The parameter should point to the folder containing that gallery's metadata; its `gallery.yaml` selects the photo album. Encode the value when it contains characters such as `&`. If the parameter is absent, the app asks for the folder URL. Use the separate private link only in the Admin App and keep the resulting URL private.
 
 ---
 

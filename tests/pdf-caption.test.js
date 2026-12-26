@@ -231,11 +231,12 @@ test('a caption longer than two lines stays with its photo when space permits', 
 
 test('long PDF captions continue in full across pages without losing links or photos', async () => {
   const caption = 'abcdefgh'.repeat(5000);
+  const secondCaption = 'ijklmnop'.repeat(5000);
   const context = createContext([]);
   context.marked.lexer = (source) => [{
     type: 'paragraph',
-    tokens: source === caption
-      ? [{ type: 'link', href: 'https://example.com/long', tokens: [{ type: 'text', text: source }] }]
+    tokens: source === caption || source === secondCaption
+      ? [{ type: 'link', href: source === caption ? 'https://example.com/long' : 'https://example.com/second', tokens: [{ type: 'text', text: source }] }]
       : [{ type: 'text', text: source }],
   }];
   context.window.jspdf = { jsPDF: PdfDocument };
@@ -243,7 +244,7 @@ test('long PDF captions continue in full across pages without losing links or ph
     key: '2026-07-12',
     label: 'Sunday, July 12, 2026',
     items: Array.from({ length: 5 }, (_, i) => ({
-      name: `photo${i}.jpg`, description: i === 0 ? caption : `caption${i}`,
+      name: `photo${i}.jpg`, description: i === 0 ? caption : i === 1 ? secondCaption : `caption${i}`,
       location: { latitude: 10, longitude: 20 },
     })),
   }];
@@ -252,9 +253,14 @@ test('long PDF captions continue in full across pages without losing links or ph
   const all = doc.pages.flat();
   const linkRuns = all.filter((entry) => entry.url === 'https://example.com/long');
   assert.equal(linkRuns.map((entry) => entry.text).join(''), caption);
+  assert.equal(all.filter((entry) => entry.url === 'https://example.com/second').map((entry) => entry.text).join(''), secondCaption);
   assert.ok(doc.pages.length >= 6);
   assert.ok(doc.pages.slice(1).every((page) => page.some((entry) => entry.text === 'Sunday, July 12, 2026')));
-  assert.ok(all.some((entry) => entry.text.includes('photo0.jpg (description continued)')));
+  for (const number of [1, 2]) {
+    assert.ok(all.some((entry) => entry.text === `(description continued: item ${number})`));
+    assert.ok(all.some((entry) => entry.text === `Item ${number} (description continued)`));
+  }
+  assert.ok(all.every((entry) => !entry.text.includes('.jpg')));
   assert.equal(all.filter((entry) => entry.text === '(image unavailable)').length, 5);
   assert.equal(all.filter((entry) => entry.text === 'View on map').length, 5);
   assert.ok(all.every((entry) => entry.y <= 842 - 20));

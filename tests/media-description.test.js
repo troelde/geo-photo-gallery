@@ -127,3 +127,50 @@ test('gallery omits tooltips for missing descriptions but keeps accessible filen
   assert.equal(cards[3].children[0].textContent, 'Caption');
   assert.equal(cards[3].attributes['aria-label'], 'Caption');
 });
+
+test('lightbox omits filenames for photos and videos while retaining descriptions and dates', () => {
+  const source = fs.readFileSync(path.join(__dirname, '..', 'app.js'), 'utf8');
+  const end = source.indexOf('// ---- Event Wiring');
+  assert.ok(end > 0);
+  const nodes = new Map();
+  const context = vm.createContext({
+    CONFIG: { clientId: 'test' },
+    window: { location: { origin: 'https://gallery.example', pathname: '/' } },
+    document: {
+      getElementById(id) {
+        if (!nodes.has(id)) nodes.set(id, {
+          addEventListener() {},
+          removeAttribute() {},
+          pause() {},
+          load() {},
+        });
+        return nodes.get(id);
+      },
+    },
+    URL,
+    console,
+  });
+  vm.runInContext(source.slice(0, end), context);
+  vm.runInContext('renderMediaDescription = (el, text) => { el.textContent = text; }', context);
+
+  context.showLightboxItem({
+    name: 'photo.jpg',
+    description: 'Photo description',
+    photo: { takenDateTime: '2026-07-12T12:30:00Z' },
+    '@microsoft.graph.downloadUrl': 'https://example.com/photo',
+  });
+  const info = nodes.get('lightbox-info');
+  assert.match(info.textContent, /2026/);
+  assert.doesNotMatch(info.textContent, /photo\.jpg/);
+  assert.equal(info.hidden, false);
+  assert.equal(nodes.get('lightbox-description').textContent, 'Photo description');
+
+  context.showLightboxItem({
+    name: 'video.mp4',
+    description: 'Video description',
+    '@microsoft.graph.downloadUrl': 'https://example.com/video',
+  });
+  assert.equal(info.textContent, '');
+  assert.equal(info.hidden, true);
+  assert.equal(nodes.get('lightbox-description').textContent, 'Video description');
+});

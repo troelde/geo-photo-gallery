@@ -71,6 +71,8 @@ test('HTML export embeds thumbnails and description images, preserving safe link
   assert.equal((html.match(/<img src="data:image\/png;base64,QUJD"/g) || []).length, 3);
   assert.match(html, /Video thumbnail/);
   assert.match(html, /day description/);
+  const captions = Array.from(html.matchAll(/<figcaption>(.*?)<\/figcaption>/gs), (match) => match[1]);
+  assert.ok(captions.every((caption) => !/photo\.jpg|video\.mp4/.test(caption)));
   assert.match(html, /<a target="_blank" href="https:\/\/example\.com\/info" rel="noopener noreferrer">Info<\/a>/);
   assert.match(html, /<a target="_blank" href="https:\/\/www\.google\.com\/maps\?q=78\.2,15\.6" rel="noopener noreferrer">View on map<\/a>/);
   assert.doesNotMatch(html, /javascript:unsafe|<script>|hidden\.jpg|<video|<link|<script\s/);

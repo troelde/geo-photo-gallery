@@ -740,9 +740,8 @@ function showLightboxItem(item) {
       })
     : '';
 
-  info.innerHTML = [`<strong>${escapeHtml(item.name)}</strong>`, date]
-    .filter(Boolean)
-    .join('<br>');
+  info.textContent = date;
+  info.hidden = !date;
 
   const viewOnMapBtn = document.getElementById('lightbox-view-on-map');
   const hasGps = loc?.latitude != null && loc?.longitude != null;

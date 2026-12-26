@@ -1407,9 +1407,9 @@ async function generateGalleryPdf(onProgress) {
         }
         if (lines.length > lineCount) {
           doc.setFontSize(8);
-          doc.text('(description continued after this page)', cellX, textY);
+          doc.text(`(description continued: item ${photoIndex})`, cellX, textY);
           textY += 11;
-          continuations.push({ photo, lines: lines.slice(lineCount) });
+          continuations.push({ itemNumber: photoIndex, lines: lines.slice(lineCount) });
         }
 
         if (position) {
@@ -1426,7 +1426,7 @@ async function generateGalleryPdf(onProgress) {
         let offset = 0;
         while (offset < continuation.lines.length) {
           addContentPage();
-          addWrappedText(`${continuation.photo.name} (description continued)`, 10);
+          addWrappedText(`Item ${continuation.itemNumber} (description continued)`, 10);
           const availableLines = Math.floor((pageHeight - margin - y) / 11);
           const nextLines = continuation.lines.slice(offset, offset + availableLines);
           y = drawPdfCaption(doc, nextLines, margin, y);

@@ -11,9 +11,7 @@ A static, client-side-only web app that displays photos and MP4 videos from a sh
 ### 1 — Share a OneDrive album and metadata folder
 
 1. In OneDrive, create a **view-only** share link for the photo album containing your photos and videos, accessible to your intended viewers. Copy its album share URL (looks like `https://1drv.ms/a/...`).
-2. Create two separate links to the **same** metadata folder:
-   - **Public gallery link:** set it to **"Anyone with the link can view"**, not edit. This is the folder link you can share with viewers.
-   - **Private admin link:** use a link restricted to your account, or a **people with existing access** link if available. Keep it private and sign in to the Admin App as the folder owner, who already has read/write access. Confirm that this link works with the Admin App.
+2. Share the metadata folder with **"Anyone with the link can view"**, not edit. Copy its folder share URL (looks like `https://1drv.ms/f/...`).
 3. In the root of that folder, create `gallery.yaml` containing the **view-only** album share URL, or let the Admin App prompt you for the link and create or update the file:
 
    ```yaml
@@ -21,14 +19,14 @@ A static, client-side-only web app that displays photos and MP4 videos from a sh
      shareURL: https://1drv.ms/a/...YOUR_ALBUM_LINK
    ```
 
-Use the public folder link in the gallery and the separate private folder link in the Admin App. Both identify the same metadata folder; the album URL in `gallery.yaml` identifies its photos and videos. The signed-in account must be able to access both the folder and album.
+Use the same view-only folder link in the gallery and the Admin App. The folder link identifies the metadata folder; the album URL in `gallery.yaml` identifies its photos and videos. The signed-in account must be able to access both the folder and album. For Admin, sign in as the folder owner, whose existing permissions allow editing.
 
-> **Important:** Check that the two folder links are distinct; do not change the public link to allow editing. If OneDrive does not offer a separate suitably restricted link, do not use an "Anyone can edit" link as a substitute. Never publish an edit-capable link or place one in `gallery.yaml`. OneDrive permissions are additive: another edit link, direct access, or group access can still grant editing even if the public link is view-only. Review the folder and album's existing permissions and links, and verify with a separate non-owner account that viewers can read but cannot edit. The private link itself does not remove any existing access.
+> **Important:** Do not create or publish an edit-capable link. OneDrive permissions are additive: another edit link, direct access, or group access can still grant editing even if the public link is view-only. Review the folder and album's existing permissions and links, and verify with a separate non-owner account that viewers can read but cannot edit.
 
 ```mermaid
 flowchart LR
     App[Gallery app] -->|public view-only link| Folder[Shared metadata folder]
-    Admin[Admin app] -->|private link, owner read/write| Folder
+    Admin[Admin app] -->|same view-only link; owner signs in| Folder
     Folder --> Config[gallery.yaml]
     Folder --> Metadata[Photo metadata and descriptions]
     Config -->|view-only album link| Album[Shared OneDrive album]
@@ -128,7 +126,7 @@ You can hand-edit `description.md` and `YYYYMMDD-description.md` directly in One
 
 ### OneDrive photo album
 
-The folder share URL entered in the app (or supplied as `?shareUrl=`) points to the OneDrive folder containing the metadata files. Use the public view-only link for the gallery and the separate private link for Admin. The folder's required `gallery.yaml` file points to the album:
+The folder share URL entered in the app (or supplied as `?shareUrl=`) points to the OneDrive folder containing the metadata files. Use the same view-only link for the gallery and Admin. The folder's required `gallery.yaml` file points to the album:
 
 ```yaml
 photoAlbum:
@@ -171,7 +169,7 @@ You can hand-edit `photos.yaml` directly in OneDrive, or use the **Admin App** b
 
 `admin.html` is a standalone page (not linked from the public gallery) for creating, editing, and deleting per-photo metadata overrides (GPS position, description, taken date) without touching OneDrive directly. It reads/writes the centralized `photos.yaml` file described above.
 
-- Open it by navigating to it directly, e.g. `https://troelde.github.io/geo-photo-gallery/admin.html` (or `admin.html` locally). Enter the **private admin link** for the metadata folder when prompted, or supply it using `?shareUrl=`. Do not share this link publicly.
+- Open it by navigating to it directly, e.g. `https://troelde.github.io/geo-photo-gallery/admin.html` (or `admin.html` locally). Enter the same **view-only** metadata folder link used by the gallery when prompted, or supply it using `?shareUrl=`.
 - Sign in with the **OneDrive account that owns** the shared folder — writing files only works if that account actually has edit rights on the drive.
 - If `gallery.yaml` or its album URL is missing, enter the view-only album link when prompted. The Admin App saves it to `gallery.yaml` in the metadata folder.
 - The app has four tabs: **📷 Photos**, **📝 Gallery Description**, **🗓️ Day Descriptions**, and **📄 Export**.
@@ -210,7 +208,7 @@ You can provide the **public view-only** metadata folder link with a `?shareUrl=
 https://troelde.github.io/geo-photo-gallery/?shareUrl=https://1drv.ms/f/...OTHER_LINK
 ```
 
-The parameter should point to the folder containing that gallery's metadata; its `gallery.yaml` selects the photo album. Encode the value when it contains characters such as `&`. If the parameter is absent, the app asks for the folder URL. Use the separate private link only in the Admin App and keep the resulting URL private.
+The parameter should point to the folder containing that gallery's metadata; its `gallery.yaml` selects the photo album. Encode the value when it contains characters such as `&`. If the parameter is absent, the app asks for the folder URL.
 
 ---
 

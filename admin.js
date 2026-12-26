@@ -591,6 +591,10 @@ function titleStatus(message, kind) {
   el.hidden = !message;
 }
 
+function updateAdminBrowserTitle(title) {
+  document.title = title ? `Geo Photo Gallery — Admin: ${title}` : 'Geo Photo Gallery — Admin';
+}
+
 async function handleSaveTitle(event) {
   event.preventDefault();
   const input = document.getElementById('admin-title-input');
@@ -602,6 +606,7 @@ async function handleSaveTitle(event) {
   try {
     await saveGalleryTitle(sharedFolderItems, lastAccessToken, title);
     lastSavedGalleryTitle = title;
+    updateAdminBrowserTitle(title);
     if (input.value.trim() === title) {
       input.value = title;
       titleStatus('Saved ✓', 'success');
@@ -2290,6 +2295,7 @@ async function loadAdminData() {
     sharedFolderRoot = null;
     if (!getRootRef()) sharedFolderRoot = await fetchSharedFolderRoot(token, shareUrl);
     const galleryConfig = await fetchGalleryConfig(sharedFolderItems, token);
+    updateAdminBrowserTitle(galleryConfig.title);
     if (!galleryConfig.photoAlbumShareUrl) {
       document.getElementById('album-url-form').hidden = false;
       document.getElementById('album-url-input').focus();

@@ -575,13 +575,16 @@ test('admin loads the existing title and saves or removes it without changing ot
   await context.loadAdminData();
   const input = context.document.getElementById('admin-title-input');
   assert.equal(input.value, 'Old title');
+  assert.equal(context.document.title, 'Geo Photo Gallery — Admin: Old title');
   input.value = '  New title  ';
   await context.handleSaveTitle({ preventDefault() {} });
   assert.deepEqual(saved, { title: 'New title', photoAlbum: { shareURL: albumUrl }, other: 'keep' });
+  assert.equal(context.document.title, 'Geo Photo Gallery — Admin: New title');
   assert.match(context.document.getElementById('admin-title-status').textContent, /Saved/);
   input.value = '  ';
   await context.handleSaveTitle({ preventDefault() {} });
   assert.deepEqual(saved, { photoAlbum: { shareURL: albumUrl }, other: 'keep' });
+  assert.equal(context.document.title, 'Geo Photo Gallery — Admin');
 });
 
 test('admin reports title write failures and preserves unsaved input', async () => {
@@ -597,6 +600,7 @@ test('admin reports title write failures and preserves unsaved input', async () 
   input.value = 'Unsaved title';
   await context.handleSaveTitle({ preventDefault() {} });
   assert.equal(input.value, 'Unsaved title');
+  assert.equal(context.document.title, 'Geo Photo Gallery — Admin');
   assert.match(context.document.getElementById('admin-title-status').textContent, /failed.*403/i);
   assert.equal(vm.runInContext('lastSavedGalleryTitle', context), '');
 });

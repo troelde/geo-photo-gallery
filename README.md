@@ -128,9 +128,10 @@ You can hand-edit `description.md` and `YYYYMMDD-description.md` directly in One
 
 ### OneDrive photo album
 
-The folder share URL entered in the app (or supplied as `?shareUrl=`) points to the OneDrive folder containing the metadata files. Use the same view-only link for the gallery and Admin. The folder's required `gallery.yaml` file points to the album:
+The folder share URL entered in the app (or supplied as `?shareUrl=`) points to the OneDrive folder containing the metadata files. Use the same view-only link for the gallery and Admin. The folder's required `gallery.yaml` file points to the album and can include an optional gallery title:
 
 ```yaml
+title: Summer holiday
 photoAlbum:
   shareURL: https://1drv.ms/a/...
 ```
@@ -176,6 +177,7 @@ You can hand-edit `photos.yaml` directly in OneDrive, or use the **Admin App** b
 - **Open gallery** opens the gallery in a new tab using the same metadata folder link.
 - If `gallery.yaml` or its album URL is missing, enter the view-only album link when prompted. The Admin App saves it to `gallery.yaml` in the metadata folder.
 - The app has four tabs: **📷 Photos**, **📝 Gallery Description**, **🗓️ Day Descriptions**, and **📄 Export**.
+- **Gallery Description tab**: set the gallery title shown in its header. The title is saved in `gallery.yaml`; leave it blank to use "Geo Photo Gallery".
 - **Gallery Description tab**: edit the overall gallery intro (`description.md`) in a Markdown textarea with a live-updating rendered preview alongside it, and save it back to OneDrive with **Save description**.
 - **Day Descriptions tab**: lists every calendar day that has at least one photo (grouped the same way as the Photos tab, using `photos.yaml` date overrides where set), with a dot badge marking days that already have a `YYYYMMDD-description.md` file. Selecting a day opens the same split Markdown/preview editor — if that day's file doesn't exist yet, the editor starts empty and **Save description** *creates* `YYYYMMDD-description.md` for that date; if it already exists, Save just updates it.
 - **Photos tab**: pick a photo from the filterable list on the left, grouped by date taken (using its `photos.yaml` date override if set, else its real EXIF/OneDrive taken date, same as the public gallery) — a small dot badge marks photos that already have overrides. The right panel shows the photo's real OneDrive/EXIF metadata (description, GPS, taken date) as read-only reference, plus an editable form for the Latitude/Longitude, Description, and Date/Time overrides.

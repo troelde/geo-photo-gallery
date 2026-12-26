@@ -86,6 +86,7 @@ function getFilenameTakenDate(name) {
 // saved -- used to detect unsaved changes.
 let galleryDescriptionText = '';
 let lastSavedDescriptionText = '';
+let lastSavedGalleryTitle = '';
 
 // Per-day descriptions (YYYYMMDD-description.md), one per
 // calendar day that has at least one photo. dayDescriptionDates is the
@@ -182,14 +183,19 @@ async function readGalleryConfig(rootItems, token) {
       (typeof data.photoAlbum !== 'object' || Array.isArray(data.photoAlbum))) {
     throw new Error('gallery.yaml photoAlbum must be a mapping.');
   }
+  if (data.title != null && typeof data.title !== 'string') {
+    throw new Error('gallery.yaml title must be a string.');
+  }
   return { url, data };
 }
 
-/** Reads the photo album link from the shared folder's gallery.yaml, if present. */
-async function fetchPhotoAlbumShareUrl(rootItems, token) {
+async function fetchGalleryConfig(rootItems, token) {
   const { data } = await readGalleryConfig(rootItems, token);
   const shareUrl = data?.photoAlbum?.shareURL;
-  if (shareUrl == null || (typeof shareUrl === 'string' && !shareUrl.trim())) return null;
+  const title = data.title?.trim() || '';
+  if (shareUrl == null || (typeof shareUrl === 'string' && !shareUrl.trim())) {
+    return { photoAlbumShareUrl: null, title };
+  }
   if (typeof shareUrl !== 'string') throw new Error('gallery.yaml contains an invalid photoAlbum.shareURL.');
 
   let parsedUrl;
@@ -202,16 +208,10 @@ async function fetchPhotoAlbumShareUrl(rootItems, token) {
     throw new Error('gallery.yaml photoAlbum.shareURL must use HTTPS.');
   }
 
-  return parsedUrl.href;
+  return { photoAlbumShareUrl: parsedUrl.href, title };
 }
 
-async function savePhotoAlbumShareUrl(rootItems, token, shareUrl) {
-  const { url, data } = await readGalleryConfig(rootItems, token);
-  const existing = data.photoAlbum?.shareURL;
-  if (existing != null && (typeof existing !== 'string' || existing.trim())) {
-    throw new Error('gallery.yaml already has an album URL. Reload the page to use it.');
-  }
-  data.photoAlbum = { ...data.photoAlbum, shareURL: shareUrl };
+async function writeGalleryConfig(url, token, data) {
   const resp = await fetch(url, {
     method: 'PUT',
     headers: {
@@ -221,6 +221,24 @@ async function savePhotoAlbumShareUrl(rootItems, token, shareUrl) {
     body: jsyaml.dump(data),
   });
   if (!resp.ok) throw new Error(`Could not save gallery.yaml (HTTP ${resp.status}).`);
+}
+
+async function savePhotoAlbumShareUrl(rootItems, token, shareUrl) {
+  const { url, data } = await readGalleryConfig(rootItems, token);
+  const existing = data.photoAlbum?.shareURL;
+  if (existing != null && (typeof existing !== 'string' || existing.trim())) {
+    throw new Error('gallery.yaml already has an album URL. Reload the page to use it.');
+  }
+  data.photoAlbum = { ...data.photoAlbum, shareURL: shareUrl };
+  await writeGalleryConfig(url, token, data);
+}
+
+async function saveGalleryTitle(rootItems, token, title) {
+  const { url, data } = await readGalleryConfig(rootItems, token);
+  if (!data.photoAlbum?.shareURL) throw new Error('gallery.yaml is missing its album URL. Reload the page.');
+  if (title) data.title = title;
+  else delete data.title;
+  await writeGalleryConfig(url, token, data);
 }
 
 /** Fetches the centralized photos.yaml file, if present. */
@@ -564,6 +582,37 @@ function descriptionStatus(message, kind) {
   el.textContent = message;
   el.className = 'admin-status' + (kind ? ` ${kind}` : '');
   el.hidden = !message;
+}
+
+function titleStatus(message, kind) {
+  const el = document.getElementById('admin-title-status');
+  el.textContent = message;
+  el.className = 'admin-status' + (kind ? ` ${kind}` : '');
+  el.hidden = !message;
+}
+
+async function handleSaveTitle(event) {
+  event.preventDefault();
+  const input = document.getElementById('admin-title-input');
+  const button = document.getElementById('admin-title-save-btn');
+  if (button.disabled) return;
+  const title = input.value.trim();
+  button.disabled = true;
+  titleStatus('Saving…', '');
+  try {
+    await saveGalleryTitle(sharedFolderItems, lastAccessToken, title);
+    lastSavedGalleryTitle = title;
+    if (input.value.trim() === title) {
+      input.value = title;
+      titleStatus('Saved ✓', 'success');
+    } else {
+      titleStatus('Saved; current edits are not saved.', '');
+    }
+  } catch (err) {
+    titleStatus('Save failed: ' + err.message, 'error');
+  } finally {
+    button.disabled = false;
+  }
 }
 
 // ---- Gallery description editor ---------------------------------
@@ -2240,13 +2289,13 @@ async function loadAdminData() {
     sharedFolderItems = rootResult.items;
     sharedFolderRoot = null;
     if (!getRootRef()) sharedFolderRoot = await fetchSharedFolderRoot(token, shareUrl);
-    const photoAlbumShareUrl = await fetchPhotoAlbumShareUrl(sharedFolderItems, token);
-    if (!photoAlbumShareUrl) {
+    const galleryConfig = await fetchGalleryConfig(sharedFolderItems, token);
+    if (!galleryConfig.photoAlbumShareUrl) {
       document.getElementById('album-url-form').hidden = false;
       document.getElementById('album-url-input').focus();
       return;
     }
-    const photoResult = await fetchFolderChildren(token, photoAlbumShareUrl);
+    const photoResult = await fetchFolderChildren(token, galleryConfig.photoAlbumShareUrl);
     if (!photoResult.ok) {
       showError(
         `Could not load photos from the configured album (HTTP ${photoResult.status}). ` +
@@ -2271,6 +2320,8 @@ async function loadAdminData() {
 
     centralizedData = await fetchCentralizedMetadata(sharedFolderItems, token);
 
+    lastSavedGalleryTitle = galleryConfig.title;
+    document.getElementById('admin-title-input').value = galleryConfig.title;
     galleryDescriptionText = await fetchGalleryDescription(sharedFolderItems, token);
     lastSavedDescriptionText = galleryDescriptionText;
     document.getElementById('admin-description-text').value = galleryDescriptionText;
@@ -2340,6 +2391,8 @@ document.getElementById('admin-filter').addEventListener('input', (e) => {
 });
 document.getElementById('admin-field-lat').addEventListener('input', updateMapMarkerFromFields);
 document.getElementById('admin-field-long').addEventListener('input', updateMapMarkerFromFields);
+document.getElementById('admin-title-form').addEventListener('submit', handleSaveTitle);
+document.getElementById('admin-title-input').addEventListener('input', () => titleStatus(''));
 document.getElementById('admin-description-text').addEventListener('input', () => {
   renderDescriptionPreview();
   descriptionStatus('');
@@ -2361,7 +2414,9 @@ window.addEventListener('beforeunload', (e) => {
   const dayChanged =
     selectedDayKey != null &&
     document.getElementById('admin-daydesc-text')?.value !== lastSavedDayText;
-  if (descChanged || dayChanged) {
+  const titleChanged =
+    document.getElementById('admin-title-input')?.value.trim() !== lastSavedGalleryTitle;
+  if (descChanged || dayChanged || titleChanged) {
     e.preventDefault();
     e.returnValue = '';
   }

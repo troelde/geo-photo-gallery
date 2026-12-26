@@ -334,6 +334,21 @@
 #admin-description-section > p.subtle {
   flex-shrink: 0;
 }
+#admin-title-form {
+  margin-bottom: 1.5rem;
+}
+#admin-title-input {
+  display: block;
+  width: 100%;
+  max-width: 40rem;
+  padding: 0.45rem 0.6rem;
+  border-radius: var(--radius);
+  border: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--text);
+  font: inherit;
+  box-sizing: border-box;
+}
 .admin-md-editor {
   display: grid;
   grid-template-columns: 1fr 1fr;

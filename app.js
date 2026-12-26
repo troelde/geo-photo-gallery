@@ -163,7 +163,7 @@ async function fetchShareChildren(token, shareUrl) {
 }
 
 /** Reads the required photo album link from the shared folder's gallery.yaml. */
-async function fetchPhotoAlbumShareUrl(rootItems, token) {
+async function fetchGalleryConfig(rootItems, token) {
   if (!token) throw new Error('Sign in to read gallery.yaml.');
 
   const anyItem = rootItems.find((i) => i.parentReference?.driveId);
@@ -189,6 +189,9 @@ async function fetchPhotoAlbumShareUrl(rootItems, token) {
   }
 
   const data = jsyaml.load(await resp.text());
+  if (data?.title != null && typeof data.title !== 'string') {
+    throw new Error('gallery.yaml title must be a string.');
+  }
   const shareUrl = data?.photoAlbum?.shareURL;
   if (typeof shareUrl !== 'string' || !shareUrl.trim()) {
     throw new Error('gallery.yaml must set photoAlbum.shareURL to an album URL.');
@@ -204,7 +207,7 @@ async function fetchPhotoAlbumShareUrl(rootItems, token) {
     throw new Error('gallery.yaml photoAlbum.shareURL must use HTTPS.');
   }
 
-  return parsedUrl.href;
+  return { photoAlbumShareUrl: parsedUrl.href, title: data?.title?.trim() || '' };
 }
 
 /** Looks in the shared folder for:
@@ -959,12 +962,14 @@ async function loadPhotos() {
       return;
     }
 
-    const [photoAlbumShareUrl, descriptions, centralizedData] = await Promise.all([
-      fetchPhotoAlbumShareUrl(rootResult.items, token),
+    const [galleryConfig, descriptions, centralizedData] = await Promise.all([
+      fetchGalleryConfig(rootResult.items, token),
       fetchDescriptions(rootResult.items, token),
       fetchCentralizedMetadata(rootResult.items, token),
     ]);
-    const photoResult = await fetchShareChildren(token, photoAlbumShareUrl);
+    document.getElementById('gallery-title').textContent = galleryConfig.title || 'Geo Photo Gallery';
+    updateHeaderHeightVar();
+    const photoResult = await fetchShareChildren(token, galleryConfig.photoAlbumShareUrl);
 
     if (!photoResult.ok) {
       showError(

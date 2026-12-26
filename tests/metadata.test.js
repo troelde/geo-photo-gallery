@@ -59,7 +59,7 @@ for (const filename of ['app.js', 'admin.js']) {
       return response(contents.get(url));
     });
 
-    assert.equal(await context.fetchPhotoAlbumShareUrl(files, 'token'), albumUrl);
+    assert.equal((await context.fetchGalleryConfig(files, 'token')).photoAlbumShareUrl, albumUrl);
     const overrides = await context.fetchCentralizedMetadata(files, 'token');
     assert.equal(overrides['photo.jpg'].description, 'caption');
     if (filename === 'app.js') {
@@ -77,20 +77,20 @@ for (const filename of ['app.js', 'admin.js']) {
   test(`${filename} handles a missing root gallery.yaml`, async () => {
     const context = loadFunctions(filename, async () => response('', 404));
     if (filename === 'admin.js') {
-      assert.equal(await context.fetchPhotoAlbumShareUrl(files, 'token'), null);
+      assert.equal((await context.fetchGalleryConfig(files, 'token')).photoAlbumShareUrl, null);
     } else {
-      await assert.rejects(context.fetchPhotoAlbumShareUrl(files, 'token'), /gallery\.yaml is required/);
+      await assert.rejects(context.fetchGalleryConfig(files, 'token'), /gallery\.yaml is required/);
     }
   });
 
   test(`${filename} handles missing album URLs and rejects an unknown folder`, async () => {
     const context = loadFunctions(filename, async () => response('{"photoAlbum":{}}'));
     if (filename === 'admin.js') {
-      assert.equal(await context.fetchPhotoAlbumShareUrl(files, 'token'), null);
+      assert.equal((await context.fetchGalleryConfig(files, 'token')).photoAlbumShareUrl, null);
     } else {
-      await assert.rejects(context.fetchPhotoAlbumShareUrl(files, 'token'), /photoAlbum\.shareURL/);
+      await assert.rejects(context.fetchGalleryConfig(files, 'token'), /photoAlbum\.shareURL/);
     }
-    await assert.rejects(context.fetchPhotoAlbumShareUrl([], 'token'), /Cannot locate gallery\.yaml/);
+    await assert.rejects(context.fetchGalleryConfig([], 'token'), /Cannot locate gallery\.yaml/);
   });
 
   test(`${filename} rejects invalid album URLs`, async () => {
@@ -98,7 +98,7 @@ for (const filename of ['app.js', 'admin.js']) {
       const context = loadFunctions(filename, async () => response(JSON.stringify({
         photoAlbum: { shareURL: url },
       })));
-      await assert.rejects(context.fetchPhotoAlbumShareUrl(files, 'token'), /gallery\.yaml/);
+      await assert.rejects(context.fetchGalleryConfig(files, 'token'), /gallery\.yaml/);
     }
   });
 
@@ -108,9 +108,9 @@ for (const filename of ['app.js', 'admin.js']) {
         photoAlbum: { shareURL: url },
       })));
       if (filename === 'admin.js') {
-        assert.equal(await context.fetchPhotoAlbumShareUrl(files, 'token'), null);
+        assert.equal((await context.fetchGalleryConfig(files, 'token')).photoAlbumShareUrl, null);
       } else {
-        await assert.rejects(context.fetchPhotoAlbumShareUrl(files, 'token'), /photoAlbum\.shareURL/);
+        await assert.rejects(context.fetchGalleryConfig(files, 'token'), /photoAlbum\.shareURL/);
       }
     }
   });
@@ -161,6 +161,7 @@ function loadForGalleryFlow(filename, galleryFile, metadata = {}, albumItems = [
     testFolderUrl: folderUrl,
     testMetadata: metadata,
     testAlbumItems: albumItems,
+    updateHeaderHeightVar: () => {},
   });
   vm.runInContext(fs.readFileSync(path.join(root, 'share-url.js'), 'utf8'), context);
   vm.runInContext(source.slice(0, end), context);
@@ -544,5 +545,66 @@ test('gallery distinguishes redemption errors for the folder and album', async (
     `, context);
     await context.loadPhotos();
     assert.match(context.testErrors[0], message);
+  }
+});
+
+test('gallery renders the configured title as text and falls back when absent', async () => {
+  for (const [title, expected] of [
+    ['  <Summer & friends>  ', '<Summer & friends>'],
+    ['', 'Geo Photo Gallery'],
+    [undefined, 'Geo Photo Gallery'],
+  ]) {
+    const context = loadForGalleryFlow('app.js', response(JSON.stringify({
+      title, photoAlbum: { shareURL: albumUrl },
+    })));
+    await context.loadPhotos();
+    assert.deepEqual(context.testErrors, []);
+    assert.equal(context.document.getElementById('gallery-title').textContent, expected);
+  }
+});
+
+test('admin loads the existing title and saves or removes it without changing other settings', async () => {
+  let saved = { title: 'Old title', photoAlbum: { shareURL: albumUrl }, other: 'keep' };
+  const context = loadForGalleryFlow('admin.js', response(JSON.stringify(saved)));
+  context.fetch = async (url, options) => {
+    if (options.method === 'PUT') saved = JSON.parse(options.body);
+    return response(JSON.stringify(saved));
+  };
+  vm.runInContext('jsyaml.dump = JSON.stringify;', context);
+  await context.loadAdminData();
+  const input = context.document.getElementById('admin-title-input');
+  assert.equal(input.value, 'Old title');
+  input.value = '  New title  ';
+  await context.handleSaveTitle({ preventDefault() {} });
+  assert.deepEqual(saved, { title: 'New title', photoAlbum: { shareURL: albumUrl }, other: 'keep' });
+  assert.match(context.document.getElementById('admin-title-status').textContent, /Saved/);
+  input.value = '  ';
+  await context.handleSaveTitle({ preventDefault() {} });
+  assert.deepEqual(saved, { photoAlbum: { shareURL: albumUrl }, other: 'keep' });
+});
+
+test('admin reports title write failures and preserves unsaved input', async () => {
+  const context = loadForGalleryFlow('admin.js', response(JSON.stringify({
+    photoAlbum: { shareURL: albumUrl },
+  })));
+  await context.loadAdminData();
+  vm.runInContext('jsyaml.dump = JSON.stringify;', context);
+  context.fetch = async (url, options) => options.method === 'PUT'
+    ? response('', 403)
+    : response(JSON.stringify({ photoAlbum: { shareURL: albumUrl } }));
+  const input = context.document.getElementById('admin-title-input');
+  input.value = 'Unsaved title';
+  await context.handleSaveTitle({ preventDefault() {} });
+  assert.equal(input.value, 'Unsaved title');
+  assert.match(context.document.getElementById('admin-title-status').textContent, /failed.*403/i);
+  assert.equal(vm.runInContext('lastSavedGalleryTitle', context), '');
+});
+
+test('gallery and admin reject non-string configured titles', async () => {
+  for (const filename of ['app.js', 'admin.js']) {
+    const context = loadFunctions(filename, async () => response(JSON.stringify({
+      title: ['invalid'], photoAlbum: { shareURL: albumUrl },
+    })));
+    await assert.rejects(context.fetchGalleryConfig(files, 'token'), /title must be a string/);
   }
 });

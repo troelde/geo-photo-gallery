@@ -54,6 +54,15 @@
   </nav>
 
   <section id="admin-description-section" class="admin-tab-panel" hidden>
+    <form id="admin-title-form">
+      <label for="admin-title-input" class="admin-description-label">Gallery title</label>
+      <p class="subtle">Leave blank to use “Geo Photo Gallery”.</p>
+      <input id="admin-title-input" type="text" placeholder="Geo Photo Gallery" />
+      <div id="admin-title-status" class="admin-status" role="status" hidden></div>
+      <div class="admin-md-actions">
+        <button id="admin-title-save-btn" type="submit" class="btn">💾 Save title</button>
+      </div>
+    </form>
     <h2>Gallery Description (<code>description.md</code>)</h2>
     <p class="subtle">
       Shown at the top of the public gallery, above the photos. Supports

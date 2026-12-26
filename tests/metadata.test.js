@@ -548,11 +548,11 @@ test('gallery distinguishes redemption errors for the folder and album', async (
   }
 });
 
-test('gallery renders the configured title as text and falls back when absent', async () => {
-  for (const [title, expected] of [
-    ['  <Summer & friends>  ', '<Summer & friends>'],
-    ['', 'Geo Photo Gallery'],
-    [undefined, 'Geo Photo Gallery'],
+test('gallery renders the configured title in the header and browser tab', async () => {
+  for (const [title, expected, browserTitle] of [
+    ['  <Summer & friends>  ', '<Summer & friends>', 'Geo Photo Gallery: <Summer & friends>'],
+    ['', 'Geo Photo Gallery', 'Geo Photo Gallery'],
+    [undefined, 'Geo Photo Gallery', 'Geo Photo Gallery'],
   ]) {
     const context = loadForGalleryFlow('app.js', response(JSON.stringify({
       title, photoAlbum: { shareURL: albumUrl },
@@ -560,6 +560,7 @@ test('gallery renders the configured title as text and falls back when absent', 
     await context.loadPhotos();
     assert.deepEqual(context.testErrors, []);
     assert.equal(context.document.getElementById('gallery-title').textContent, expected);
+    assert.equal(context.document.title, browserTitle);
   }
 });
 

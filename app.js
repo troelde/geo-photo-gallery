@@ -968,6 +968,7 @@ async function loadPhotos() {
       fetchCentralizedMetadata(rootResult.items, token),
     ]);
     document.getElementById('gallery-title').textContent = galleryConfig.title || 'Geo Photo Gallery';
+    document.title = galleryConfig.title ? `Geo Photo Gallery: ${galleryConfig.title}` : 'Geo Photo Gallery';
     updateHeaderHeightVar();
     const photoResult = await fetchShareChildren(token, galleryConfig.photoAlbumShareUrl);
 

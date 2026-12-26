@@ -35,7 +35,7 @@
     <button type="button" class="admin-tab-btn active" data-tab="photos">📷 Photos</button>
     <button type="button" class="admin-tab-btn" data-tab="description">📝 Gallery Description</button>
     <button type="button" class="admin-tab-btn" data-tab="daydesc">🗓️ Day Descriptions</button>
-    <button type="button" class="admin-tab-btn" data-tab="pdf">📄 Export PDF</button>
+    <button type="button" class="admin-tab-btn" data-tab="pdf">📄 Export</button>
   </nav>
 
   <section id="admin-description-section" class="admin-tab-panel" hidden>
@@ -121,6 +121,15 @@
     <div id="admin-pdf-status" class="admin-status" hidden></div>
     <div class="admin-md-actions">
       <button id="admin-pdf-generate-btn" type="button" class="btn">📄 Generate &amp; download PDF</button>
+    </div>
+    <h2>Export gallery as HTML</h2>
+    <p class="subtle">
+      Downloads one self-contained HTML file with photo and video thumbnails,
+      descriptions, and clickable links. Videos are not playable in the export.
+    </p>
+    <div id="admin-html-status" class="admin-status" hidden></div>
+    <div class="admin-md-actions">
+      <button id="admin-html-generate-btn" type="button" class="btn">🌐 Generate &amp; download HTML</button>
     </div>
   </section>
 

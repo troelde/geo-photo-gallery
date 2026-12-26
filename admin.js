@@ -1478,6 +1478,156 @@ async function handleGeneratePdf() {
   }
 }
 
+// ---- HTML export ------------------------------------------------
+
+function escapeHtmlAttribute(value) {
+  return escapeHtml(value).replace(/"/g, '&quot;');
+}
+
+async function generateGalleryHtml(onProgress) {
+  if (typeof marked === 'undefined' || !marked.lexer || !marked.walkTokens || !marked.parser) {
+    throw new Error('Markdown parser is unavailable.');
+  }
+
+  const imageCache = new Map();
+  async function embedImage(source) {
+    if (!imageCache.has(source)) {
+      let dataUrl;
+      if (source.startsWith('data:')) {
+        dataUrl = source;
+      } else {
+        let url;
+        try {
+          url = new URL(source, window.location.href);
+        } catch {
+          throw new Error('Invalid image URL.');
+        }
+        if (!['http:', 'https:'].includes(url.protocol)) throw new Error('Unsupported image URL.');
+        dataUrl = await fetchImageAsDataUrl(url.href);
+      }
+      if (typeof dataUrl !== 'string' || !/^data:image\/(?:jpeg|jpg|png|gif|webp|avif|bmp);base64,[a-z0-9+/]+={0,2}$/i.test(dataUrl)) {
+        throw new Error('Image must be a supported raster image.');
+      }
+      await getImageDimensions(dataUrl);
+      imageCache.set(source, dataUrl);
+    }
+    return imageCache.get(source);
+  }
+
+  async function renderExportMarkdown(text) {
+    if (!text || !text.trim()) return '';
+    const tokens = marked.lexer(text);
+    const sources = new Set();
+    marked.walkTokens(tokens, (token) => {
+      if (token.type === 'image') sources.add(token.href);
+    });
+    for (const source of sources) {
+      try {
+        await embedImage(source);
+      } catch (err) {
+        throw new Error(`Could not embed a description image (${source}): ${err.message}`);
+      }
+    }
+
+    const renderer = new marked.Renderer();
+    renderer.html = (html) => escapeHtml(html);
+    renderer.image = (href, title, alt) =>
+      `<img src="${escapeHtmlAttribute(imageCache.get(href))}" alt="${escapeHtmlAttribute(alt)}"` +
+      (title ? ` title="${escapeHtmlAttribute(title)}"` : '') + '>';
+    renderer.link = (href, title, label) => {
+      let url;
+      try {
+        url = new URL(href, window.location.href);
+      } catch {
+        return label;
+      }
+      if (!['http:', 'https:', 'mailto:'].includes(url.protocol)) return label;
+      return `<a target="_blank" href="${escapeHtmlAttribute(url.href)}"` +
+        (title ? ` title="${escapeHtmlAttribute(title)}"` : '') +
+        ` rel="noopener noreferrer">${label}</a>`;
+    };
+    return marked.parser(tokens, { renderer });
+  }
+
+  const visiblePhotos = photos.filter((photo) => !isHiddenPhoto(photo));
+  const groups = groupPhotosByDate(visiblePhotos);
+  const sections = [];
+  let photoIndex = 0;
+  for (const group of groups) {
+    const cards = [];
+    for (const photo of group.items) {
+      if (onProgress) onProgress(++photoIndex, visiblePhotos.length);
+      const thumbnail = photo.thumbnails?.[0]?.large?.url || photo.thumbnails?.[0]?.medium?.url;
+      if (!thumbnail) throw new Error(`No thumbnail available for "${photo.name}".`);
+      let dataUrl;
+      try {
+        dataUrl = await embedImage(thumbnail);
+      } catch (err) {
+        throw new Error(`Could not embed thumbnail for "${photo.name}": ${err.message}`);
+      }
+      const description = await renderExportMarkdown(effectiveDescription(photo));
+      const position = effectivePosition(photo);
+      const mapLink = position
+        ? `<p><a target="_blank" href="https://www.google.com/maps?q=${encodeURIComponent(position.latitude)},${encodeURIComponent(position.longitude)}" rel="noopener noreferrer">View on map</a></p>`
+        : '';
+      cards.push(`<figure><img src="${escapeHtmlAttribute(dataUrl)}" alt="${escapeHtmlAttribute(photo.name)}">` +
+        `${isMp4Item(photo) ? '<span class="video-label">Video thumbnail</span>' : ''}` +
+        `${description || mapLink ? `<figcaption>${description}${mapLink}</figcaption>` : ''}</figure>`);
+    }
+    const dayText = group.key !== 'unknown' ? dayDescriptionTexts[group.key] : '';
+    sections.push(`<section><h2>${escapeHtml(group.label)}</h2>` +
+      `${await renderExportMarkdown(dayText)}<div class="gallery">${cards.join('')}</div></section>`);
+  }
+  const description = await renderExportMarkdown(galleryDescriptionText);
+  return `<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Photo Gallery</title>
+<style>
+body { font: 16px/1.5 system-ui, sans-serif; max-width: 90rem; margin: auto; padding: 1rem; color: #222; }
+img { max-width: 100%; height: auto; }
+.gallery { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr)); gap: 1rem; }
+figure { margin: 0; min-width: 0; }
+figure > img { display: block; width: 100%; }
+figcaption { overflow-wrap: anywhere; }
+figcaption p { margin: 0.4rem 0; }
+.video-label { display: block; font-size: 0.85rem; font-weight: bold; }
+</style></head><body><main>${description}${sections.join('')}</main></body></html>`;
+}
+
+function htmlStatus(message, kind) {
+  const el = document.getElementById('admin-html-status');
+  el.textContent = message;
+  el.className = 'admin-status' + (kind ? ` ${kind}` : '');
+  el.hidden = !message;
+}
+
+async function handleGenerateHtml() {
+  const btn = document.getElementById('admin-html-generate-btn');
+  btn.disabled = true;
+  htmlStatus('Preparing…', '');
+  try {
+    const html = await generateGalleryHtml((current, total) => {
+      htmlStatus(`Embedding thumbnail ${current} of ${total}…`, '');
+    });
+    const url = URL.createObjectURL(new Blob([html], { type: 'text/html;charset=utf-8' }));
+    try {
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = 'gallery.html';
+      link.click();
+    } finally {
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    }
+    htmlStatus('HTML downloaded ✓', 'success');
+  } catch (err) {
+    htmlStatus('Failed to generate HTML: ' + err.message, 'error');
+  } finally {
+    btn.disabled = false;
+  }
+}
+
 // ---- Photo list -------------------------------------------------
 
 function hasOverride(photo) {
@@ -2137,6 +2287,7 @@ document.getElementById('admin-daydesc-text').addEventListener('input', () => {
 });
 document.getElementById('admin-daydesc-save-btn').addEventListener('click', handleSaveDayDescription);
 document.getElementById('admin-pdf-generate-btn').addEventListener('click', handleGeneratePdf);
+document.getElementById('admin-html-generate-btn').addEventListener('click', handleGenerateHtml);
 document.querySelectorAll('.admin-tab-btn').forEach((btn) => {
   btn.addEventListener('click', () => switchTab(btn.dataset.tab));
 });
